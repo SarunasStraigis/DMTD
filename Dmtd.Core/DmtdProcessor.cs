@@ -17,6 +17,8 @@ public sealed class DmtdProcessor
     private double? _prevRawB;
     private double _unwrapOffsetA;
     private double _unwrapOffsetB;
+    private double? _prevRawDiff;
+    private double _unwrapOffsetDiff;
     private double? _lastEstimatedFreq;
 
     public DmtdProcessor(DmtdSettings settings)
@@ -36,6 +38,8 @@ public sealed class DmtdProcessor
         _prevRawB = null;
         _unwrapOffsetA = 0;
         _unwrapOffsetB = 0;
+        _prevRawDiff = null;
+        _unwrapOffsetDiff = 0;
         _lastEstimatedFreq = null;
     }
 
@@ -48,6 +52,8 @@ public sealed class DmtdProcessor
             PrevRawB = _prevRawB,
             UnwrapOffsetA = _unwrapOffsetA,
             UnwrapOffsetB = _unwrapOffsetB,
+            PrevRawDiff = _prevRawDiff,
+            UnwrapOffsetDiff = _unwrapOffsetDiff,
             LastEstimatedFreq = _lastEstimatedFreq
         };
 
@@ -64,10 +70,31 @@ public sealed class DmtdProcessor
         _prevRawB = state.PrevRawB;
         _unwrapOffsetA = state.UnwrapOffsetA;
         _unwrapOffsetB = state.UnwrapOffsetB;
+
+        if (state.PrevRawDiff is not null)
+        {
+            _prevRawDiff = state.PrevRawDiff;
+            _unwrapOffsetDiff = state.UnwrapOffsetDiff;
+        }
+        else if (state.PrevRawA is not null && state.PrevRawB is not null)
+        {
+            _prevRawDiff = PhaseMath.WrapPrincipal(state.PrevRawA.Value - state.PrevRawB.Value);
+            _unwrapOffsetDiff = 0;
+        }
+        else
+        {
+            _prevRawDiff = null;
+            _unwrapOffsetDiff = 0;
+        }
     }
 
     public void ResetFrequencyTracking() => _lastEstimatedFreq = null;
 
+    /// <summary>
+    /// Demodulates stereo beat signals with block IQ.
+    /// Sign convention: mixing with +cos/+sin yields arg(Z_A * conj(Z_B)) = phi_IF_B - phi_IF_A,
+    /// which equals RF phase (phi_RF_A - phi_RF_B) under high-side LO injection (f_LO &gt; f_RF).
+    /// </summary>
     public BlockProcessResult ProcessBlock(ReadOnlySpan<float> chA, ReadOnlySpan<float> chB)
     {
         var n = Math.Min(chA.Length, chB.Length);
@@ -77,9 +104,8 @@ public sealed class DmtdProcessor
         }
 
         var beatFreq = EstimateFrequency(chA, chB, n);
-        var (unwrappedA, unwrappedB) = BlockIqDemodulate(chA, chB, n, beatFreq);
+        var (phaseDiffRad, unwrappedA, unwrappedB) = BlockIqDemodulate(chA, chB, n, beatFreq);
 
-        var phaseDiffRad = unwrappedA - unwrappedB;
         var psPerRad = PhaseMath.PsPerRad(_refFrequency);
         var phaseDiffPs = phaseDiffRad * psPerRad;
 
@@ -98,42 +124,85 @@ public sealed class DmtdProcessor
         };
     }
 
-    private (double A, double B) BlockIqDemodulate(ReadOnlySpan<float> chA, ReadOnlySpan<float> chB, int n, double beatFreq)
+    private (double Diff, double A, double B) BlockIqDemodulate(
+        ReadOnlySpan<float> chA,
+        ReadOnlySpan<float> chB,
+        int n,
+        double beatFreq)
     {
-        var cosRef = new double[n];
-        var sinRef = new double[n];
-        FillReference(n, beatFreq, cosRef, sinRef);
+        var nEff = IntegerCycleN(n, beatFreq);
+        var (iDcA, qDcA, iDcB, qDcB) = ComputeWindowedIqMeans(chA, chB, nEff, beatFreq);
 
-        var iMixA = new double[n];
-        var qMixA = new double[n];
-        var iMixB = new double[n];
-        var qMixB = new double[n];
-        for (var i = 0; i < n; i++)
+        var magA = double.Hypot(iDcA, qDcA);
+        var magB = double.Hypot(iDcB, qDcB);
+
+        var rawA = IqPhaseWithMagGate(iDcA, qDcA, magA, _prevRawA, _iqMinMag);
+        var rawB = IqPhaseWithMagGate(iDcB, qDcB, magB, _prevRawB, _iqMinMag);
+        var unwrappedA = UnwrapStep(rawA, ref _prevRawA, ref _unwrapOffsetA);
+        var unwrappedB = UnwrapStep(rawB, ref _prevRawB, ref _unwrapOffsetB);
+
+        // Compute differential phase directly from Z_A * conj(Z_B) so common-mode block-start
+        // phase cancels identically and cannot trigger spurious ±2π unwrapping slips.
+        double rawDiff;
+        if ((magA < _iqMinMag || magB < _iqMinMag) && _prevRawDiff is not null)
         {
-            iMixA[i] = chA[i] * cosRef[i];
-            qMixA[i] = chA[i] * sinRef[i];
-            iMixB[i] = chB[i] * cosRef[i];
-            qMixB[i] = chB[i] * sinRef[i];
+            rawDiff = _prevRawDiff.Value;
+        }
+        else
+        {
+            var crossRe = iDcA * iDcB + qDcA * qDcB;
+            var crossIm = qDcA * iDcB - iDcA * qDcB;
+            rawDiff = Math.Atan2(crossIm, crossRe);
         }
 
-        var nEff = IntegerCycleN(n, beatFreq);
-        var (iDcA, qDcA) = WindowedIqMean(iMixA, qMixA, nEff);
-        var (iDcB, qDcB) = WindowedIqMean(iMixB, qMixB, nEff);
-
-        var rawA = IqPhaseWithMagGate(iDcA, qDcA, ref _prevRawA, _iqMinMag);
-        var rawB = IqPhaseWithMagGate(iDcB, qDcB, ref _prevRawB, _iqMinMag);
-        return (UnwrapStep(rawA, ref _prevRawA, ref _unwrapOffsetA),
-            UnwrapStep(rawB, ref _prevRawB, ref _unwrapOffsetB));
+        var unwrappedDiff = UnwrapStep(rawDiff, ref _prevRawDiff, ref _unwrapOffsetDiff);
+        return (unwrappedDiff, unwrappedA, unwrappedB);
     }
 
-    private void FillReference(int n, double beatFreq, double[] cosRef, double[] sinRef)
+    private (double IA, double QA, double IB, double QB) ComputeWindowedIqMeans(
+        ReadOnlySpan<float> chA,
+        ReadOnlySpan<float> chB,
+        int nEff,
+        double beatFreq)
     {
-        for (var i = 0; i < n; i++)
+        if (nEff <= 0)
         {
-            var phase = 2.0 * Math.PI * beatFreq * i / _sampleRate;
-            cosRef[i] = Math.Cos(phase);
-            sinRef[i] = Math.Sin(phase);
+            return (0, 0, 0, 0);
         }
+
+        var useHann = _iqWindow == IqWindow.Hann && nEff >= 4;
+        var phaseStep = 2.0 * Math.PI * beatFreq / _sampleRate;
+        var hannStep = useHann ? 2.0 * Math.PI / (nEff - 1) : 0.0;
+
+        double wSum = 0;
+        double iSumA = 0;
+        double qSumA = 0;
+        double iSumB = 0;
+        double qSumB = 0;
+
+        for (var i = 0; i < nEff; i++)
+        {
+            var phase = phaseStep * i;
+            var cosRef = Math.Cos(phase);
+            var sinRef = Math.Sin(phase);
+            var w = useHann ? 0.5 - 0.5 * Math.Cos(hannStep * i) : 1.0;
+
+            var a = chA[i];
+            var b = chB[i];
+            wSum += w;
+            iSumA += a * cosRef * w;
+            qSumA += a * sinRef * w;
+            iSumB += b * cosRef * w;
+            qSumB += b * sinRef * w;
+        }
+
+        if (wSum <= 0)
+        {
+            return (0, 0, 0, 0);
+        }
+
+        var invW = 1.0 / wSum;
+        return (iSumA * invW, qSumA * invW, iSumB * invW, qSumB * invW);
     }
 
     private int IntegerCycleN(int n, double beatFreq)
@@ -159,47 +228,8 @@ public sealed class DmtdProcessor
         return Math.Min(Math.Max(nInt, 1), n);
     }
 
-    private (double I, double Q) WindowedIqMean(ReadOnlySpan<double> iArr, ReadOnlySpan<double> qArr, int nEff)
+    private static double IqPhaseWithMagGate(double iDc, double qDc, double mag, double? prevRaw, double minMag)
     {
-        if (nEff <= 0 || iArr.Length == 0)
-        {
-            return (0, 0);
-        }
-
-        nEff = Math.Min(nEff, iArr.Length);
-        if (_iqWindow == IqWindow.Hann && nEff >= 4)
-        {
-            double wSum = 0;
-            double iSum = 0;
-            double qSum = 0;
-            for (var i = 0; i < nEff; i++)
-            {
-                var w = 0.5 - 0.5 * Math.Cos(2.0 * Math.PI * i / (nEff - 1));
-                wSum += w;
-                iSum += iArr[i] * w;
-                qSum += qArr[i] * w;
-            }
-
-            if (wSum > 0)
-            {
-                return (iSum / wSum, qSum / wSum);
-            }
-        }
-
-        double iMean = 0;
-        double qMean = 0;
-        for (var i = 0; i < nEff; i++)
-        {
-            iMean += iArr[i];
-            qMean += qArr[i];
-        }
-
-        return (iMean / nEff, qMean / nEff);
-    }
-
-    private static double IqPhaseWithMagGate(double iDc, double qDc, ref double? prevRaw, double minMag)
-    {
-        var mag = Math.Sqrt(iDc * iDc + qDc * qDc);
         if (mag < minMag && prevRaw is not null)
         {
             return prevRaw.Value;
@@ -237,40 +267,67 @@ public sealed class DmtdProcessor
             return _beatFrequency;
         }
 
-        ReadOnlySpan<float> ch = _freqSource == FreqSource.ChA
-            ? chA
-            : AverageChannels(chA, chB, n);
-
-        var (fftMag, freqs) = ComputeFftWithRate(ch, n);
+        var (fftMag, fftLen) = ComputeWindowedFft(chA, chB, n);
+        var binHz = _sampleRate / (double)fftLen;
         var nyquist = 0.5 * _sampleRate;
+        var minResolvableHz = Math.Max(1.0, 2.0 * _sampleRate / n);
 
         (double Freq, double Mag)? PeakInWindow(double lo, double hi)
         {
-            var loClamped = Math.Max(5.0, lo);
+            var loClamped = Math.Max(minResolvableHz, lo);
             var hiClamped = Math.Min(nyquist * 0.98, hi);
             if (hiClamped <= loClamped)
             {
                 return null;
             }
 
-            var bestMag = double.NegativeInfinity;
-            var bestFreq = loClamped;
-            var found = false;
-            for (var i = 0; i < freqs.Length; i++)
+            var startBin = Math.Max(1, (int)Math.Ceiling(loClamped / binHz));
+            var endBin = Math.Min(fftMag.Length - 1, (int)Math.Floor(hiClamped / binHz));
+            if (endBin < startBin)
             {
-                if (freqs[i] >= loClamped && freqs[i] <= hiClamped && fftMag[i] > bestMag)
+                return null;
+            }
+
+            var bestMag = double.NegativeInfinity;
+            var bestBin = -1;
+            for (var i = startBin; i <= endBin; i++)
+            {
+                if (fftMag[i] > bestMag)
                 {
                     bestMag = fftMag[i];
-                    bestFreq = freqs[i];
-                    found = true;
+                    bestBin = i;
                 }
             }
 
-            return found ? (bestFreq, bestMag) : null;
+            if (bestBin < 0 || bestMag <= 0)
+            {
+                return null;
+            }
+
+            var refinedBin = (double)bestBin;
+            if (bestBin > 1 && bestBin < fftMag.Length - 1)
+            {
+                var left = fftMag[bestBin - 1];
+                var center = fftMag[bestBin];
+                var right = fftMag[bestBin + 1];
+                if (left > 0 && center > 0 && right > 0)
+                {
+                    var a = Math.Log(left);
+                    var b = Math.Log(center);
+                    var c = Math.Log(right);
+                    var denom = a - 2.0 * b + c;
+                    if (Math.Abs(denom) > 1e-12)
+                    {
+                        refinedBin += Math.Clamp(0.5 * (a - c) / denom, -0.5, 0.5);
+                    }
+                }
+            }
+
+            return (refinedBin * binHz, bestMag);
         }
 
-        var broad = PeakInWindow(20.0, Math.Min(nyquist * 0.98, 20_000.0));
-        if (broad is null)
+        var broad = PeakInWindow(minResolvableHz, Math.Min(nyquist * 0.98, 20_000.0));
+        if (broad is null || broad.Value.Mag <= 1e-12)
         {
             _lastEstimatedFreq = _beatFrequency;
             return _beatFrequency;
@@ -279,7 +336,7 @@ public sealed class DmtdProcessor
         if (_lastEstimatedFreq is not null)
         {
             var guided = PeakInWindow(_lastEstimatedFreq.Value * 0.80, _lastEstimatedFreq.Value * 1.20);
-            if (guided is not null)
+            if (guided is not null && guided.Value.Mag >= 0.20 * broad.Value.Mag)
             {
                 _lastEstimatedFreq = guided.Value.Freq;
                 return guided.Value.Freq;
@@ -298,37 +355,49 @@ public sealed class DmtdProcessor
         return chosen;
     }
 
-    private static float[] AverageChannels(ReadOnlySpan<float> chA, ReadOnlySpan<float> chB, int n)
+    private (double[] Mag, int FftLength) ComputeWindowedFft(ReadOnlySpan<float> chA, ReadOnlySpan<float> chB, int n)
     {
-        var avg = new float[n];
+        var avgChannels = _freqSource == FreqSource.AvgAb;
+        double mean = 0;
         for (var i = 0; i < n; i++)
         {
-            avg[i] = 0.5f * (chA[i] + chB[i]);
+            mean += avgChannels ? 0.5 * (chA[i] + chB[i]) : chA[i];
         }
 
-        return avg;
-    }
+        mean /= n;
 
-    private (double[] Mag, double[] Freqs) ComputeFftWithRate(ReadOnlySpan<float> ch, int n)
-    {
-        var spectrumLength = n / 2 + 1;
-        var buffer = new Complex[n];
+        var fftLen = NextPowerOfTwo(n);
+        var buffer = new Complex[fftLen];
+        var useHann = n >= 4;
+        var hannStep = useHann ? 2.0 * Math.PI / (n - 1) : 0.0;
         for (var i = 0; i < n; i++)
         {
-            buffer[i] = new Complex(ch[i], 0);
+            var sample = (avgChannels ? 0.5 * (chA[i] + chB[i]) : chA[i]) - mean;
+            var w = useHann ? 0.5 - 0.5 * Math.Cos(hannStep * i) : 1.0;
+            buffer[i] = new Complex(sample * w, 0);
         }
 
         Fourier.Forward(buffer, FourierOptions.Matlab);
 
+        var spectrumLength = fftLen / 2 + 1;
         var mag = new double[spectrumLength];
-        var freqs = new double[spectrumLength];
         for (var i = 0; i < spectrumLength; i++)
         {
             mag[i] = buffer[i].Magnitude;
-            freqs[i] = i * _sampleRate / (double)n;
         }
 
-        return (mag, freqs);
+        return (mag, fftLen);
+    }
+
+    private static int NextPowerOfTwo(int value)
+    {
+        var power = 1;
+        while (power < value && (power << 1) > 0)
+        {
+            power <<= 1;
+        }
+
+        return power;
     }
 
     private static double ComputeRms(ReadOnlySpan<float> samples)

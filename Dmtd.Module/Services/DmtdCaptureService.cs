@@ -65,9 +65,14 @@ public sealed class DmtdCaptureService : IDisposable
         var device = WasapiCaptureFormat.ResolveDevice(settings.DeviceId);
         var mixFormat = device.AudioClient?.MixFormat
             ?? throw new InvalidOperationException("Audio device is unavailable or has no mix format.");
+        if (mixFormat.Channels < 2)
+        {
+            throw new InvalidOperationException(
+                $"DMTD requires a stereo (2+ channel) audio input device, but '{device.FriendlyName}' reports {mixFormat.Channels} channel.");
+        }
 
         _capture = new WasapiCapture(device) { ShareMode = AudioClientShareMode.Shared };
-        var channelCount = Math.Max(2, mixFormat.Channels);
+        var channelCount = mixFormat.Channels;
         _capture.WaveFormat = WaveFormat.CreateIeeeFloatWaveFormat(requestedSampleRate, channelCount);
         _capture.DataAvailable += OnDataAvailable;
         _capture.RecordingStopped += OnRecordingStopped;
@@ -83,6 +88,14 @@ public sealed class DmtdCaptureService : IDisposable
                 $"Could not open device at {requestedSampleRate} Hz. " +
                 $"Set the sample rate in Focusrite Control / Windows Sound, then try again. ({ex.Message})",
                 ex);
+        }
+
+        if (_capture.WaveFormat.Channels < 2)
+        {
+            var actualChannels = _capture.WaveFormat.Channels;
+            CleanupFailedStart();
+            throw new InvalidOperationException(
+                $"DMTD requires a stereo (2+ channel) capture stream, but the device opened with {actualChannels} channel.");
         }
 
         SampleRate = _capture.WaveFormat.SampleRate;
@@ -386,23 +399,97 @@ public sealed class DmtdCaptureService : IDisposable
 
     private static (float[] Left, float[] Right) Deinterleave(byte[] buffer, int bytesRecorded, WaveFormat format)
     {
-        if (format.Encoding != WaveFormatEncoding.IeeeFloat || format.BitsPerSample != 32)
+        if (format.Channels < 2)
         {
-            throw new NotSupportedException("Only IEEE float capture is supported.");
+            throw new NotSupportedException(
+                $"DMTD requires at least 2 capture channels, but stream format has {format.Channels}.");
         }
 
-        var frameCount = bytesRecorded / 4 / format.Channels;
+        var isFloat = IsIeeeFloat(format);
+        var isPcm = IsPcm(format);
+        var bytesPerSample = format.BitsPerSample / 8;
+        if (bytesPerSample <= 0)
+        {
+            throw new NotSupportedException($"Unsupported capture bit depth: {format.BitsPerSample}-bit.");
+        }
+
+        var frameBytes = bytesPerSample * format.Channels;
+        var frameCount = bytesRecorded / frameBytes;
         var left = new float[frameCount];
         var right = new float[frameCount];
-        for (var frame = 0; frame < frameCount; frame++)
+
+        if (isFloat && format.BitsPerSample == 32)
         {
-            left[frame] = BitConverter.ToSingle(buffer, frame * 4 * format.Channels);
-            right[frame] = format.Channels > 1
-                ? BitConverter.ToSingle(buffer, frame * 4 * format.Channels + 4)
-                : left[frame];
+            for (var frame = 0; frame < frameCount; frame++)
+            {
+                var offset = frame * frameBytes;
+                left[frame] = BitConverter.ToSingle(buffer, offset);
+                right[frame] = BitConverter.ToSingle(buffer, offset + 4);
+            }
+
+            return (left, right);
         }
 
-        return (left, right);
+        if (isPcm && format.BitsPerSample == 32)
+        {
+            for (var frame = 0; frame < frameCount; frame++)
+            {
+                var offset = frame * frameBytes;
+                left[frame] = BitConverter.ToInt32(buffer, offset) / 2147483648f;
+                right[frame] = BitConverter.ToInt32(buffer, offset + 4) / 2147483648f;
+            }
+
+            return (left, right);
+        }
+
+        if (isPcm && format.BitsPerSample == 24)
+        {
+            for (var frame = 0; frame < frameCount; frame++)
+            {
+                var offset = frame * frameBytes;
+                left[frame] = ReadPcm24(buffer, offset);
+                right[frame] = ReadPcm24(buffer, offset + 3);
+            }
+
+            return (left, right);
+        }
+
+        if (isPcm && format.BitsPerSample == 16)
+        {
+            for (var frame = 0; frame < frameCount; frame++)
+            {
+                var offset = frame * frameBytes;
+                left[frame] = BitConverter.ToInt16(buffer, offset) / 32768f;
+                right[frame] = BitConverter.ToInt16(buffer, offset + 2) / 32768f;
+            }
+
+            return (left, right);
+        }
+
+        throw new NotSupportedException(
+            $"Unsupported capture format: {format.Encoding}, {format.BitsPerSample}-bit.");
+    }
+
+    private static readonly Guid MediaSubtypeIeeeFloat = new("00000003-0000-0010-8000-00aa00389b71");
+    private static readonly Guid MediaSubtypePcm = new("00000001-0000-0010-8000-00aa00389b71");
+
+    private static bool IsIeeeFloat(WaveFormat format) =>
+        format.Encoding == WaveFormatEncoding.IeeeFloat ||
+        (format is WaveFormatExtensible ext && ext.SubFormat == MediaSubtypeIeeeFloat);
+
+    private static bool IsPcm(WaveFormat format) =>
+        format.Encoding == WaveFormatEncoding.Pcm ||
+        (format is WaveFormatExtensible ext && ext.SubFormat == MediaSubtypePcm);
+
+    private static float ReadPcm24(byte[] buffer, int offset)
+    {
+        var raw = buffer[offset] | (buffer[offset + 1] << 8) | (buffer[offset + 2] << 16);
+        if ((raw & 0x800000) != 0)
+        {
+            raw |= unchecked((int)0xFF000000);
+        }
+
+        return raw / 8388608f;
     }
 
     private void OnRecordingStopped(object? sender, StoppedEventArgs e)

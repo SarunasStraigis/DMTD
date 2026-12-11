@@ -18,7 +18,7 @@ public sealed class DmtdSettings
     public DspUnwrapState? SavedUnwrapState { get; set; }
 
     public double ExpansionFactor =>
-        RefFrequency / BeatFrequency;
+        BeatFrequency > 0 && RefFrequency > 0 ? RefFrequency / BeatFrequency : 0;
 
     public int ResolveBlockSize(int sampleRate)
     {

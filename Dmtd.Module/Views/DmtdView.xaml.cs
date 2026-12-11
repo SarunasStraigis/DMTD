@@ -180,30 +180,21 @@ public partial class DmtdView : UserControl
         var count = _phasePs.Count;
         var span = Math.Min(count, w);
         var start = count - span;
-        double sum = 0;
-        for (var i = start; i < count; i++)
-        {
-            sum += _phasePs[i];
-        }
-
-        _phaseMa.Add(sum / span);
+        var mean = PhaseMath.ComputeCircularMeanPs(_phasePs, _viewModel.Settings.RefFrequency, start, span);
+        _phaseMa.Add(mean ?? _phasePs[^1]);
     }
 
     private void RecomputeMa()
     {
         var w = Math.Max(1, _viewModel.MaWindow);
         _phaseMa.Clear();
-        double sum = 0;
+        var refHz = _viewModel.Settings.RefFrequency;
         for (var i = 0; i < _phasePs.Count; i++)
         {
-            sum += _phasePs[i];
-            if (i >= w)
-            {
-                sum -= _phasePs[i - w];
-            }
-
             var span = Math.Min(i + 1, w);
-            _phaseMa.Add(sum / span);
+            var start = i + 1 - span;
+            var mean = PhaseMath.ComputeCircularMeanPs(_phasePs, refHz, start, span);
+            _phaseMa.Add(mean ?? _phasePs[i]);
         }
     }
 

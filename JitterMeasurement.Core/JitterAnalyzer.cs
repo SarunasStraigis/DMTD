@@ -4,6 +4,22 @@ namespace JitterMeasurement.Core;
 
 public static class JitterAnalyzer
 {
+    private const int MinWelchSegmentLength = 16;
+    private const int MaxWelchSegmentLength = 65_536;
+
+    public static int ChooseWelchSegmentLength(int sampleCount)
+    {
+        if (sampleCount < MinWelchSegmentLength)
+        {
+            return 0;
+        }
+
+        var maxSegment = Math.Min(MaxWelchSegmentLength, sampleCount);
+        var target = Math.Max(MinWelchSegmentLength, sampleCount / 2);
+        var segment = PrevPowerOfTwo(Math.Min(target, maxSegment));
+        return Math.Clamp(segment, MinWelchSegmentLength, sampleCount);
+    }
+
     public static JitterResult Analyze(
         float[] samples,
         double sampleRate,
@@ -40,7 +56,7 @@ public static class JitterAnalyzer
         var sigmaTDeg = sigmaPhiRad * (180.0 / Math.PI);
         var sigmaTFs = sigmaTSec * 1e15;
 
-        var segmentLength = Math.Min(4096, NextPowerOfTwo(Math.Max(256, samples.Length / 4)));
+        var segmentLength = ChooseWelchSegmentLength(acSamples.Length);
         var overlap = segmentLength / 2;
         var fftSize = NextPowerOfTwo(segmentLength);
 
@@ -88,6 +104,17 @@ public static class JitterAnalyzer
     {
         var power = 1;
         while (power < value)
+        {
+            power <<= 1;
+        }
+
+        return power;
+    }
+
+    private static int PrevPowerOfTwo(int value)
+    {
+        var power = 1;
+        while ((power << 1) <= value && (power << 1) > 0)
         {
             power <<= 1;
         }

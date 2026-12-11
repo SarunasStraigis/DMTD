@@ -54,13 +54,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         _selectedDevice = ResolveDevice(_settings.DeviceId);
-        _storedCalibration = _savedSettings.Calibration is { KpdVPerRad: > 0 } cal ? cal : null;
+        _storedCalibration = _savedSettings.Calibration is { IsValid: true, KpdVPerRad: > 0 } cal ? cal : null;
 
         SampleRates = new[] { 44100, 48000, 88200, 96000, 176400, 192000 };
 
         StartStopCommand = new RelayCommand(ToggleCapture, () => SelectedDevice is not null);
         RefreshDevicesCommand = new RelayCommand(RefreshDevices);
-        CalibrateCommand = new RelayCommand(CalibrateNow, () => IsCapturing);
+        CalibrateCommand = new RelayCommand(() => _ = TryCalibrateNow(), () => IsCapturing);
 
         _capture.SamplesAvailable += OnSamplesAvailable;
         _capture.ErrorOccurred += message => StatusText = message;
@@ -452,7 +452,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         NotifySampleRateWarningProperties();
     }
 
-    private void CalibrateNow()
+    public bool TryCalibrateNow()
     {
         var sampleRate = AnalysisSampleRate;
         var sampleCount = ComputeWindowSampleCount(sampleRate);
@@ -460,23 +460,23 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         if (samples.Length < 64)
         {
             StatusText = "Not enough data to calibrate yet.";
-            return;
+            return false;
         }
 
         var calibration = CalibrationService.CalibrateFromVpp(samples);
-        if (calibration.KpdVPerRad <= 0)
+        if (!calibration.IsValid || calibration.KpdVPerRad <= 0)
         {
+            ShowClipWarning = calibration.IsClipping;
             StatusText = calibration.Message ?? "Calibration failed.";
-            return;
+            return false;
         }
 
         _storedCalibration = calibration;
-        StatusText = calibration.IsClipping
-            ? $"Calibrated Vpp={calibration.Vpp:F4} V (clipping — reduce gain)"
-            : $"Calibrated Vpp={calibration.Vpp:F4} V, Kpd={calibration.KpdVPerRad:F4} V/rad";
+        StatusText = $"Calibrated Vpp={calibration.Vpp:F4} FS, Kpd={calibration.KpdVPerRad:F4} FS/rad";
 
         PersistSettings();
         RefreshAnalysis();
+        return true;
     }
 
     private void OnSamplesAvailable(float[] samples)
@@ -543,7 +543,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         PrimaryMetricValue = jitter.IntegratedTFs.ToString("F1");
         SecondaryMetricValue = jitter.SigmaTFs.ToString("F1");
         DetailMetrics =
-            $"RMS error: {jitter.SigmaVRms * 1000:F3} mV\n" +
+            $"RMS error: {jitter.SigmaVRms * 1000:F3} mFS\n" +
             $"Phase: {jitter.SigmaPhiRad * 1000:F2} mrad\n" +
             $"Harmonic: {jitter.HarmonicFrequencyHz / 1e6:F3} MHz\n\n" +
             FormatCalibrationDetail(_storedCalibration) +
@@ -559,9 +559,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         return
-            $"Calibration:\n" +
-            $"Vpp: {calibration.Vpp:F4} V\n" +
-            $"Kpd: {calibration.KpdVPerRad:F4} V/rad";
+            $"Calibration (normalized FS):\n" +
+            $"Vpp: {calibration.Vpp:F4} FS\n" +
+            $"Kpd: {calibration.KpdVPerRad:F4} FS/rad";
     }
 
     private void RebuildRingBuffer(int? sampleRate = null)

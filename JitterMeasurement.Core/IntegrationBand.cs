@@ -14,8 +14,8 @@ public static class IntegrationBand
         }
 
         var nyquist = sampleRate / 2.0;
-        var low = Math.Max(0, lowHz);
-        var high = Math.Min(nyquist, Math.Max(low, highHz));
+        var low = Math.Clamp(lowHz, 0, nyquist);
+        var high = Math.Clamp(highHz, low, nyquist);
         return (low, high);
     }
 }

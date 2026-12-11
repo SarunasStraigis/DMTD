@@ -1230,7 +1230,7 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
         ChannelPhaseAbDisplay =
             $"{PhaseMetricFormatter.FormatCompact(latest.PhaseAPs)} / {PhaseMetricFormatter.FormatCompact(latest.PhaseBPs)}";
 
-        if (stats is PhaseStats phaseStats)
+        if (stats is CircularPhaseStats phaseStats)
         {
             var (stdValue, stdUnit) = PhaseMetricFormatter.FormatHero(phaseStats.Std);
             StdMetricValue = stdValue;
@@ -1281,53 +1281,11 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
 
         var span = Math.Min(_maWindow, phaseHistory.Count);
         var start = phaseHistory.Count - span;
-        double sum = 0;
-        for (var i = start; i < phaseHistory.Count; i++)
-        {
-            sum += phaseHistory[i];
-        }
-
-        return sum / span;
+        return PhaseMath.ComputeCircularMeanPs(phaseHistory, _settings.RefFrequency, start, span);
     }
 
-    private static PhaseStats? ComputeStats(IReadOnlyList<double> values)
-    {
-        var count = values.Count;
-        if (count == 0)
-        {
-            return null;
-        }
-
-        double sum = 0;
-        var min = values[0];
-        var max = values[0];
-        for (var i = 0; i < count; i++)
-        {
-            var v = values[i];
-            sum += v;
-            if (v < min)
-            {
-                min = v;
-            }
-
-            if (v > max)
-            {
-                max = v;
-            }
-        }
-
-        var mean = sum / count;
-        double sqSum = 0;
-        for (var i = 0; i < count; i++)
-        {
-            var d = values[i] - mean;
-            sqSum += d * d;
-        }
-
-        return new PhaseStats(mean, Math.Sqrt(sqSum / count), count, min, max);
-    }
-
-    private readonly record struct PhaseStats(double Mean, double Std, int Count, double Min, double Max);
+    private CircularPhaseStats? ComputeStats(IReadOnlyList<double> values) =>
+        PhaseMath.ComputeCircularStatsPs(values, _settings.RefFrequency);
 
     private void PersistSettings() => DmtdSettingsStore.Save(_settings);
 

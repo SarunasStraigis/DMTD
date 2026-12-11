@@ -39,6 +39,30 @@ public static class SignalProcessor
         return max - min;
     }
 
+    /// <summary>
+    /// Computes peak-to-peak amplitude using lightly trimmed extremes (0.2% per tail when n >= 500)
+    /// to reject isolated glitch spikes while remaining accurate (&lt;0.01% error) on clean sinusoids.
+    /// </summary>
+    public static double ComputeRobustVpp(ReadOnlySpan<float> samples, double trimFraction = 0.002)
+    {
+        if (samples.IsEmpty)
+        {
+            return 0;
+        }
+
+        var trimCount = samples.Length >= 500
+            ? (int)(samples.Length * Math.Clamp(trimFraction, 0, 0.05))
+            : 0;
+        if (trimCount <= 0 || trimCount * 2 >= samples.Length)
+        {
+            return ComputeVpp(samples);
+        }
+
+        var sorted = samples.ToArray();
+        Array.Sort(sorted);
+        return sorted[sorted.Length - 1 - trimCount] - sorted[trimCount];
+    }
+
     public static double ComputeRms(ReadOnlySpan<float> samples)
     {
         if (samples.IsEmpty)
@@ -96,24 +120,27 @@ public static class SignalProcessor
         var working = removeDc ? RemoveDc(samples) : samples;
         var fftSize = NextPowerOfTwo(working.Length);
         var windowed = new Complex[fftSize];
+        double windowSum = 0;
 
         for (var i = 0; i < working.Length; i++)
         {
-            var window = 0.5 * (1 - Math.Cos(2 * Math.PI * i / (working.Length - 1)));
+            var window = HannWindow(i, working.Length);
+            windowSum += window;
             windowed[i] = new Complex(working[i] * window, 0);
         }
 
         Fourier.Forward(windowed, FourierOptions.Matlab);
 
-        var half = fftSize / 2;
+        var half = fftSize / 2 + 1;
         var frequencies = new double[half];
         var magnitudesDb = new double[half];
-        var scale = 2.0 / working.Length;
+        var baseScale = windowSum > 0 ? 1.0 / windowSum : 1.0 / working.Length;
 
         for (var i = 0; i < half; i++)
         {
             frequencies[i] = i * sampleRate / fftSize;
-            var magnitude = windowed[i].Magnitude * scale;
+            var oneSided = i == 0 || i == half - 1 ? 1.0 : 2.0;
+            var magnitude = windowed[i].Magnitude * baseScale * oneSided;
             magnitudesDb[i] = magnitude > 1e-12
                 ? 20 * Math.Log10(magnitude)
                 : -200;
@@ -162,7 +189,7 @@ public static class SignalProcessor
 
         var step = Math.Max(1, segmentLength - overlap);
         var fftSize = NextPowerOfTwo(segmentLength);
-        var half = fftSize / 2;
+        var half = fftSize / 2 + 1;
         var psd = new double[half];
         var segmentCount = 0;
         var windowSumSq = HannWindowSumSquares(segmentLength);

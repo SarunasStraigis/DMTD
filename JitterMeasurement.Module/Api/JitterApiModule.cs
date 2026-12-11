@@ -133,9 +133,7 @@ public sealed class JitterApiModule : IMeasurementApiModule
             throw new ModuleApiException("Capture must be running to calibrate.", 409);
         }
 
-        _viewModel.CalibrateCommand.Execute(null);
-        var metrics = _viewModel.GetApiMetrics();
-        if (metrics?.Calibrated != true)
+        if (!_viewModel.TryCalibrateNow())
         {
             throw new ModuleApiException(_viewModel.StatusText, 409);
         }

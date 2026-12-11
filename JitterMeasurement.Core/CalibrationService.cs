@@ -12,7 +12,7 @@ public static class CalibrationService
         }
 
         var isClipping = SignalProcessor.DetectClipping(samples);
-        var vpp = SignalProcessor.ComputeVpp(samples);
+        var vpp = SignalProcessor.ComputeRobustVpp(samples);
         if (vpp <= 1e-9)
         {
             return PhaseDetectorCal.Invalid("Signal amplitude is too small for calibration.");
@@ -20,7 +20,7 @@ public static class CalibrationService
 
         var vpk = vpp / 2.0;
         var kpdVPerRad = vpk;
-        var kpdVPerDeg = vpk * (180.0 / Math.PI);
+        var kpdVPerDeg = vpk * (Math.PI / 180.0);
 
         var (frequencies, magnitudesDb) = SignalProcessor.ComputeMagnitudeSpectrum(samples, sampleRate);
         var beatHz = SignalProcessor.FindPeakFrequencyHz(frequencies, magnitudesDb, minBeatHz);
@@ -50,7 +50,7 @@ public static class CalibrationService
         }
 
         var isClipping = SignalProcessor.DetectClipping(samples);
-        var vpp = SignalProcessor.ComputeVpp(samples);
+        var vpp = SignalProcessor.ComputeRobustVpp(samples);
         if (vpp <= 1e-9)
         {
             return PhaseDetectorCal.Invalid("Signal amplitude is too small for calibration.");
@@ -63,7 +63,7 @@ public static class CalibrationService
             Vpp = vpp,
             Vpk = vpk,
             KpdVPerRad = vpk,
-            KpdVPerDeg = vpk * (180.0 / Math.PI),
+            KpdVPerDeg = vpk * (Math.PI / 180.0),
             BeatFrequencyHz = 0,
             IsClipping = isClipping,
             IsValid = !isClipping,

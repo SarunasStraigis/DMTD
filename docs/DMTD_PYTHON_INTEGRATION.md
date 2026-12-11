@@ -63,7 +63,7 @@ DMTD `data` fields (JSON uses **camelCase**):
 
 | Field | Type | Meaning |
 |-------|------|---------|
-| `phaseDiffPs` | number \| null | **Main output:** A−B differential phase in picoseconds (after phase-zero offset, wrapped to one cycle at ref frequency) |
+| `phaseDiffPs` | number \| null | **Main output:** differential phase in picoseconds (after phase-zero offset, wrapped to one cycle at ref frequency). Uses IF convention φ_IF,B − φ_IF,A, which equals RF phase φ_RF,A − φ_RF,B under high-side LO injection (f_LO > f_RF) |
 | `phaseDiffRad` | number \| null | Same phase in radians, principal value (−π, π] |
 | `beatFreqHz` | number \| null | Estimated beat frequency (Hz) for this block |
 | `movingAveragePs` | number \| null | Session moving average of `phaseDiffPs` history |

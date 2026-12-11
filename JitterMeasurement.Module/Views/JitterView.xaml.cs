@@ -72,11 +72,11 @@ public partial class JitterView : UserControl
     {
         TimePlot.Plot.Axes.ContinuouslyAutoscale = false;
         TimePlot.Plot.Axes.Bottom.Label.Text = "Time (s)";
-        TimePlot.Plot.Axes.Left.Label.Text = "Voltage (V)";
+        TimePlot.Plot.Axes.Left.Label.Text = "Amplitude (FS)";
 
         FftPlot.Plot.Axes.ContinuouslyAutoscale = false;
         FftPlot.Plot.Axes.Bottom.Label.Text = "Frequency (Hz)";
-        FftPlot.Plot.Axes.Left.Label.Text = "Magnitude (dB)";
+        FftPlot.Plot.Axes.Left.Label.Text = "Magnitude (dBFS)";
         _fftRightAxis = FftPlot.Plot.Axes.AddRightAxis();
         _fftRightAxis.Label.Text = "Integrated jitter (fs)";
 
@@ -134,7 +134,7 @@ public partial class JitterView : UserControl
             AddIntegrationMarkers(FftPlot.Plot, snapshot.IntegrationBandLowHz, snapshot.IntegrationBandHighHz);
             var magnitude = FftPlot.Plot.Add.SignalXY(snapshot.FftFrequenciesHz, snapshot.FftMagnitudeDb);
             StyleSignal(magnitude);
-            magnitude.LegendText = "Magnitude (dB)";
+            magnitude.LegendText = "Magnitude (dBFS)";
 
             var (cumulativeFreqHz, cumulativeJitterFs) = GetVisibleCumulativeJitter(snapshot);
             if (cumulativeFreqHz.Length > 0 && _fftRightAxis is not null)

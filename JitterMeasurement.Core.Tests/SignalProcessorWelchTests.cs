@@ -74,6 +74,104 @@ public sealed class SignalProcessorWelchTests
         Assert.InRange(ratio, 0.85, 1.15);
     }
 
+    [Fact]
+    public void ComputeWelchPsd_IncludesNyquistBin()
+    {
+        var samples = new float[SegmentLength * 2];
+        var psd = SignalProcessor.ComputeWelchPsd(samples, SampleRate, SegmentLength, Overlap);
+        Assert.Equal(SegmentLength / 2 + 1, psd.Length);
+    }
+
+    [Fact]
+    public void ComputeMagnitudeSpectrum_HannCoherentGain_MatchesTrueToneAmplitude()
+    {
+        const int n = 4096;
+        const double amplitude = 0.5;
+        const int toneBin = 64;
+        var toneHz = toneBin * SampleRate / n;
+        var samples = new float[n];
+        for (var i = 0; i < n; i++)
+        {
+            samples[i] = (float)(amplitude * Math.Sin(2.0 * Math.PI * toneHz * i / SampleRate));
+        }
+
+        var (freqs, magDb) = SignalProcessor.ComputeMagnitudeSpectrum(samples, SampleRate);
+        Assert.Equal(n / 2 + 1, freqs.Length);
+
+        var expectedDb = 20.0 * Math.Log10(amplitude); // -6.0206 dBFS
+        Assert.InRange(magDb[toneBin], expectedDb - 0.15, expectedDb + 0.15);
+    }
+
+    [Fact]
+    public void JitterAnalyzer_LongWindow_ResolvesLowFrequencyTone()
+    {
+        const double toneHz = 15.0;
+        const double amplitude = 0.05;
+        const int sampleCount = (int)(SampleRate * 0.5); // 500 ms -> 96,000 samples
+        var samples = new float[sampleCount];
+        for (var i = 0; i < sampleCount; i++)
+        {
+            samples[i] = (float)(amplitude * Math.Sin(2.0 * Math.PI * toneHz * i / SampleRate));
+        }
+
+        var cal = new JitterMeasurement.Core.Models.PhaseDetectorCal
+        {
+            Vpp = 1.0,
+            Vpk = 0.5,
+            KpdVPerRad = 0.5,
+            KpdVPerDeg = 0.5 * (Math.PI / 180.0),
+            BeatFrequencyHz = 0,
+            IsClipping = false,
+            IsValid = true
+        };
+
+        var result = JitterAnalyzer.Analyze(
+            samples,
+            SampleRate,
+            cal,
+            fundamentalHz: 65_000_000,
+            harmonicNumber: 1,
+            integrationLowHz: 10,
+            integrationHighHz: 30);
+
+        Assert.True(result.IsValid);
+        Assert.InRange(result.IntegratedTFs / result.SigmaTFs, 0.85, 1.15);
+    }
+
+    [Fact]
+    public void JitterAnalyzer_ShortWindowBetween64And255Samples_ReturnsNonZeroIntegratedJitter()
+    {
+        var rng = new Random(123);
+        var samples = new float[128];
+        for (var i = 0; i < samples.Length; i++)
+        {
+            samples[i] = (float)(0.05 * NextGaussian(rng));
+        }
+
+        var cal = new JitterMeasurement.Core.Models.PhaseDetectorCal
+        {
+            Vpp = 1.0,
+            Vpk = 0.5,
+            KpdVPerRad = 0.5,
+            KpdVPerDeg = 0.5 * (Math.PI / 180.0),
+            BeatFrequencyHz = 0,
+            IsClipping = false,
+            IsValid = true
+        };
+
+        var result = JitterAnalyzer.Analyze(
+            samples,
+            SampleRate,
+            cal,
+            fundamentalHz: 65_000_000,
+            harmonicNumber: 1,
+            integrationLowHz: 10,
+            integrationHighHz: SampleRate / 2.0);
+
+        Assert.True(result.IsValid);
+        Assert.True(result.IntegratedTFs > 0);
+    }
+
     private static double NextGaussian(Random rng)
     {
         var u1 = 1.0 - rng.NextDouble();
