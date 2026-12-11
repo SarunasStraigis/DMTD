@@ -2,6 +2,7 @@ using JitterMeasurement.Core.Models;
 using PhaseLab.UI;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace JitterMeasurement.Module.Services;
 
@@ -11,7 +12,8 @@ public static class SettingsStore
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true
+        PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
 
     private static string SettingsDirectory => PhaseLabPaths.JitterSettingsDirectory;

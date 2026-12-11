@@ -13,52 +13,10 @@
         </Style>
     </UserControl.Resources>
     <Grid Margin="12">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-        </Grid.RowDefinitions>
-
-        <Border Grid.Row="0" Style="{StaticResource CardBorder}" Margin="0,0,0,8">
-            <StackPanel Orientation="Horizontal">
-                <TextBlock Text="Input:" Style="{StaticResource LabelTextBlock}"/>
-                <ComboBox Width="280" Style="{StaticResource StyledComboBox}"
-                          ItemsSource="{Binding InputDevices}"
-                          SelectedItem="{Binding SelectedInputDevice}"
-                          DisplayMemberPath="Name"/>
-                <Button Content="Refresh" Command="{Binding RefreshInputDevicesCommand}"
-                        Style="{StaticResource SecondaryButton}" Margin="8,0,0,0" Padding="10,4"/>
-                <TextBlock Text="Rate:" Style="{StaticResource LabelTextBlock}" Margin="12,0,8,0"/>
-                <ComboBox Width="90" Style="{StaticResource StyledComboBox}"
-                          ItemsSource="{Binding SampleRates}"
-                          SelectedItem="{Binding SelectedSampleRate}"/>
-                <TextBlock Style="{StaticResource SampleRateWarningIndicator}"
-                           Visibility="{Binding ShowSampleRateMismatchWarning, Converter={StaticResource BoolToVisibilityConverter}}">
-                    <TextBlock.ToolTip>
-                        <TextBlock Text="{Binding SampleRateMismatchToolTip}" TextWrapping="Wrap" MaxWidth="360"/>
-                    </TextBlock.ToolTip>
-                </TextBlock>
-                <Button Command="{Binding StartStopCommand}" Width="88" Margin="12,0,0,0"
-                        Content="{Binding StartStopButtonText}">
-                    <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsCapturing}" Value="True">
-                                    <Setter Property="Background" Value="{DynamicResource AccentStopBrush}"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Button.Style>
-                </Button>
-                <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center" Margin="12,0,0,0"
-                           Foreground="{DynamicResource TextSecondaryBrush}"/>
-            </StackPanel>
-        </Border>
-
-        <Grid Grid.Row="1" Margin="0,8,0,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="300"/>
-            </Grid.ColumnDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="300"/>
+        </Grid.ColumnDefinitions>
 
             <Grid Grid.Column="0" Margin="0,0,8,0">
                 <Grid.RowDefinitions>
@@ -317,6 +275,5 @@
                     </ScrollViewer>
                 </TabItem>
             </TabControl>
-        </Grid>
     </Grid>
 </UserControl>

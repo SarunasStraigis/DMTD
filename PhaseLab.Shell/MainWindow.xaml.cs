@@ -12,6 +12,7 @@ public partial class MainWindow : Window
     private readonly ShellSettings _settings;
     private readonly string? _apiStartupError;
     private IMeasurementModule? _activeModule;
+    private bool _initializingToolbar;
 
     public MainWindow(
         IReadOnlyList<IMeasurementModule> modules,
@@ -19,24 +20,53 @@ public partial class MainWindow : Window
         string? apiStartupError = null)
     {
         InitializeComponent();
-        VersionTextBlock.Text = $"v{AppVersion.Current}";
 
         _modules = modules;
         _settings = settings;
         _apiStartupError = apiStartupError;
         if (!string.IsNullOrWhiteSpace(_apiStartupError))
         {
-            ApiStatusWarningText.Text = $"⚠ API unavailable (port {_settings.ApiPort})";
+            ApiStatusWarningText.Text = $"⚠ API (:{_settings.ApiPort})";
             ApiStatusWarningText.ToolTip =
                 $"Could not start REST API on 127.0.0.1:{_settings.ApiPort} (another instance or process may be using the port).\n\n{_apiStartupError}";
             ApiStatusWarningText.Visibility = Visibility.Visible;
         }
+
+        SourceInitialized += OnSourceInitialized;
+        ThemeService.ThemeChanged += OnThemeChanged;
+
+        _initializingToolbar = true;
+        ThemeComboBox.ItemsSource = Enum.GetValues<ThemePreference>();
+        ThemeComboBox.SelectedItem = settings.Theme;
+        _initializingToolbar = false;
 
         ModeComboBox.ItemsSource = _modules;
         ModeComboBox.DisplayMemberPath = nameof(IMeasurementModule.DisplayName);
 
         var initial = _modules.FirstOrDefault(m => m.Id == settings.ActiveModeId) ?? _modules[0];
         ModeComboBox.SelectedItem = initial;
+    }
+
+    private void OnSourceInitialized(object? sender, EventArgs e)
+    {
+        WindowThemeHelper.ApplyTitleBarTheme(this, ThemeService.CurrentTheme);
+    }
+
+    private void OnThemeChanged(AppTheme theme)
+    {
+        Dispatcher.BeginInvoke(() => WindowThemeHelper.ApplyTitleBarTheme(this, theme));
+    }
+
+    private void ThemeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializingToolbar || ThemeComboBox.SelectedItem is not ThemePreference preference)
+        {
+            return;
+        }
+
+        _settings.Theme = preference;
+        ThemeService.SetPreference(preference);
+        SaveShellSettings();
     }
 
     private void ModeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -54,19 +84,26 @@ public partial class MainWindow : Window
         _activeModule?.Deactivate();
         _activeModule = module;
         _activeModule.Activate();
+        ModuleToolbarContent.Content = module.ToolbarView;
         ModuleContent.Content = module.View;
-        Title = $"PhaseLab — {module.DisplayName}";
+        Title = $"PhaseLab v{AppVersion.Current} — {module.DisplayName}";
 
+        _settings.ActiveModeId = module.Id;
+        SaveShellSettings();
+    }
+
+    private void SaveShellSettings() =>
         ShellSettingsStore.Save(new ShellSettings
         {
-            ActiveModeId = module.Id,
+            ActiveModeId = _settings.ActiveModeId,
             ApiEnabled = _settings.ApiEnabled,
-            ApiPort = _settings.ApiPort
+            ApiPort = _settings.ApiPort,
+            Theme = _settings.Theme
         });
-    }
 
     protected override void OnClosed(EventArgs e)
     {
+        ThemeService.ThemeChanged -= OnThemeChanged;
         _activeModule?.Deactivate();
         base.OnClosed(e);
     }

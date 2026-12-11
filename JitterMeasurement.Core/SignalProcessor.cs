@@ -110,7 +110,8 @@ public static class SignalProcessor
     public static (double[] frequenciesHz, double[] magnitudeDb) ComputeMagnitudeSpectrum(
         float[] samples,
         double sampleRate,
-        bool removeDc = true)
+        bool removeDc = true,
+        FftWindowType windowType = FftWindowType.Hann)
     {
         if (samples.Length < 16)
         {
@@ -124,7 +125,7 @@ public static class SignalProcessor
 
         for (var i = 0; i < working.Length; i++)
         {
-            var window = HannWindow(i, working.Length);
+            var window = WindowValue(i, working.Length, windowType);
             windowSum += window;
             windowed[i] = new Complex(working[i] * window, 0);
         }
@@ -180,7 +181,8 @@ public static class SignalProcessor
         float[] samples,
         double sampleRate,
         int segmentLength,
-        int overlap)
+        int overlap,
+        FftWindowType windowType = FftWindowType.Hann)
     {
         if (samples.Length < segmentLength || segmentLength < 16)
         {
@@ -192,7 +194,7 @@ public static class SignalProcessor
         var half = fftSize / 2 + 1;
         var psd = new double[half];
         var segmentCount = 0;
-        var windowSumSq = HannWindowSumSquares(segmentLength);
+        var windowSumSq = WindowSumSquares(segmentLength, windowType);
 
         for (var start = 0; start + segmentLength <= samples.Length; start += step)
         {
@@ -203,7 +205,7 @@ public static class SignalProcessor
             var windowed = new Complex[fftSize];
             for (var i = 0; i < ac.Length; i++)
             {
-                var window = HannWindow(i, ac.Length);
+                var window = WindowValue(i, ac.Length, windowType);
                 windowed[i] = new Complex(ac[i] * window, 0);
             }
 
@@ -218,12 +220,12 @@ public static class SignalProcessor
             segmentCount++;
         }
 
-        if (segmentCount == 0)
+        if (segmentCount == 0 || windowSumSq <= 0)
         {
             return Array.Empty<double>();
         }
 
-        // One-sided PSD density (V²/Hz), aligned with scipy.signal.welch(..., scaling='density').
+        // One-sided PSD density (FS²/Hz), aligned with scipy.signal.welch(..., scaling='density').
         var scale = 1.0 / (sampleRate * windowSumSq * segmentCount);
         for (var i = 0; i < psd.Length; i++)
         {
@@ -232,6 +234,45 @@ public static class SignalProcessor
         }
 
         return psd;
+    }
+
+    public static double[] BuildFrequencyAxis(int binCount, double sampleRate, int fftSize)
+    {
+        if (binCount <= 0 || fftSize <= 0)
+        {
+            return Array.Empty<double>();
+        }
+
+        var binWidth = sampleRate / fftSize;
+        var freqs = new double[binCount];
+        for (var i = 0; i < binCount; i++)
+        {
+            freqs[i] = i * binWidth;
+        }
+
+        return freqs;
+    }
+
+    /// <summary>
+    /// Converts one-sided voltage/FS PSD S_V(f) to single-sideband phase noise L(f) in dBc/Hz:
+    /// S_phi(f) = S_V(f) / K_pd^2,  L(f) = 10 * log10(S_phi(f) / 2).
+    /// </summary>
+    public static double[] ComputePhaseNoiseDbcPerHz(double[] psd, double kpdVPerRad)
+    {
+        if (psd.Length == 0 || kpdVPerRad <= 0)
+        {
+            return Array.Empty<double>();
+        }
+
+        var invTwoKpdSq = 1.0 / (2.0 * kpdVPerRad * kpdVPerRad);
+        var result = new double[psd.Length];
+        for (var i = 0; i < psd.Length; i++)
+        {
+            var ssb = psd[i] * invTwoKpdSq;
+            result[i] = ssb > 1e-25 ? 10.0 * Math.Log10(ssb) : -250.0;
+        }
+
+        return result;
     }
 
     public static double IntegrateBand(
@@ -366,17 +407,32 @@ public static class SignalProcessor
         return (time, values);
     }
 
-    private static double HannWindow(int index, int length)
+    public static double WindowValue(int index, int length, FftWindowType windowType)
     {
         if (length < 2)
         {
             return 1.0;
         }
 
-        return 0.5 * (1 - Math.Cos(2 * Math.PI * index / (length - 1)));
+        var theta = 2.0 * Math.PI * index / (length - 1);
+        return windowType switch
+        {
+            FftWindowType.BlackmanHarris =>
+                0.35875
+                - 0.48829 * Math.Cos(theta)
+                + 0.14128 * Math.Cos(2.0 * theta)
+                - 0.01168 * Math.Cos(3.0 * theta),
+            FftWindowType.FlatTop =>
+                0.21557895
+                - 0.41663158 * Math.Cos(theta)
+                + 0.277263158 * Math.Cos(2.0 * theta)
+                - 0.083578947 * Math.Cos(3.0 * theta)
+                + 0.006947368 * Math.Cos(4.0 * theta),
+            _ => 0.5 * (1.0 - Math.Cos(theta))
+        };
     }
 
-    private static double HannWindowSumSquares(int length)
+    private static double WindowSumSquares(int length, FftWindowType windowType)
     {
         if (length < 2)
         {
@@ -386,7 +442,7 @@ public static class SignalProcessor
         double sum = 0;
         for (var i = 0; i < length; i++)
         {
-            var w = HannWindow(i, length);
+            var w = WindowValue(i, length, windowType);
             sum += w * w;
         }
 

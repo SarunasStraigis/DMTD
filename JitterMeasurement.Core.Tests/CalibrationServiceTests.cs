@@ -60,4 +60,40 @@ public sealed class CalibrationServiceTests
         Assert.True(cal.IsClipping);
         Assert.False(cal.IsValid);
     }
+
+    [Fact]
+    public void FromManualKpd_ValidValue_ComputesConsistentVppAndSetsIsManual()
+    {
+        var cal = CalibrationService.FromManualKpd(0.4);
+
+        Assert.True(cal.IsValid);
+        Assert.True(cal.IsManual);
+        Assert.False(cal.IsClipping);
+        Assert.Equal(0.8, cal.Vpp, 10);
+        Assert.Equal(0.4, cal.Vpk, 10);
+        Assert.Equal(0.4, cal.KpdVPerRad, 10);
+        Assert.Equal(0.4 * (Math.PI / 180.0), cal.KpdVPerDeg, 10);
+    }
+
+    [Fact]
+    public void FromManualVpp_ValidValue_ComputesHalfAsKpdAndSetsIsManual()
+    {
+        var cal = CalibrationService.FromManualVpp(1.2);
+
+        Assert.True(cal.IsValid);
+        Assert.True(cal.IsManual);
+        Assert.Equal(1.2, cal.Vpp, 10);
+        Assert.Equal(0.6, cal.KpdVPerRad, 10);
+    }
+
+    [Theory]
+    [InlineData(0.0)]
+    [InlineData(-0.5)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void FromManual_InvalidValues_ReturnInvalid(double invalid)
+    {
+        Assert.False(CalibrationService.FromManualKpd(invalid).IsValid);
+        Assert.False(CalibrationService.FromManualVpp(invalid).IsValid);
+    }
 }

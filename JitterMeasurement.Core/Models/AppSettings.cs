@@ -14,4 +14,5 @@ public sealed class AppSettings
     public double FftViewMaxHz { get; set; }
     public string? DeviceId { get; set; }
     public int InputChannel { get; set; } = 1;
+    public FftWindowType WindowType { get; set; } = FftWindowType.Hann;
 }

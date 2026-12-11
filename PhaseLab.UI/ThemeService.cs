@@ -16,17 +16,31 @@ public static class ThemeService
 
     public static AppTheme CurrentTheme { get; private set; } = AppTheme.Light;
 
+    public static ThemePreference CurrentPreference { get; private set; } = ThemePreference.System;
+
     public static event Action<AppTheme>? ThemeChanged;
 
-    public static void Initialize()
+    public static void Initialize(ThemePreference preference = ThemePreference.System)
     {
-        ApplySystemTheme();
+        SetPreference(preference);
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
     }
 
     public static void Shutdown()
     {
         SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+    }
+
+    public static void SetPreference(ThemePreference preference)
+    {
+        CurrentPreference = preference;
+        var resolved = preference switch
+        {
+            ThemePreference.Light => AppTheme.Light,
+            ThemePreference.Dark => AppTheme.Dark,
+            _ => DetectSystemTheme()
+        };
+        ApplyTheme(resolved);
     }
 
     public static AppTheme DetectSystemTheme()
@@ -55,8 +69,9 @@ public static class ThemeService
 
     public static void ApplyTheme(AppTheme theme)
     {
-        if (Application.Current.Resources.MergedDictionaries.Count == 0)
+        if (Application.Current is null || Application.Current.Resources.MergedDictionaries.Count == 0)
         {
+            CurrentTheme = theme;
             return;
         }
 
@@ -70,11 +85,11 @@ public static class ThemeService
 
     private static void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
     {
-        if (e.Category != UserPreferenceCategory.General)
+        if (e.Category != UserPreferenceCategory.General || CurrentPreference != ThemePreference.System)
         {
             return;
         }
 
-        Application.Current.Dispatcher.Invoke(ApplySystemTheme);
+        Application.Current?.Dispatcher.BeginInvoke(ApplySystemTheme);
     }
 }

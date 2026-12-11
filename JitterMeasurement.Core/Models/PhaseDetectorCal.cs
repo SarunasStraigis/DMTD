@@ -9,6 +9,7 @@ public sealed class PhaseDetectorCal
     public required double BeatFrequencyHz { get; init; }
     public required bool IsClipping { get; init; }
     public required bool IsValid { get; init; }
+    public bool IsManual { get; init; }
     public string? Message { get; init; }
 
     public static PhaseDetectorCal Invalid(string message) => new()

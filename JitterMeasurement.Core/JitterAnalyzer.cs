@@ -20,8 +20,54 @@ public static class JitterAnalyzer
         return Math.Clamp(segment, MinWelchSegmentLength, sampleCount);
     }
 
+    public static int ChooseWelchFftSize(int sampleCount)
+    {
+        var segmentLength = ChooseWelchSegmentLength(sampleCount);
+        return segmentLength > 0 ? NextPowerOfTwo(segmentLength) : 0;
+    }
+
     public static JitterResult Analyze(
         float[] samples,
+        double sampleRate,
+        PhaseDetectorCal calibration,
+        double fundamentalHz,
+        int harmonicNumber,
+        double integrationLowHz,
+        double integrationHighHz,
+        FftWindowType windowType = FftWindowType.Hann)
+    {
+        if (calibration.KpdVPerRad <= 0)
+        {
+            return JitterResult.Invalid("Calibrate the phase detector before measuring jitter.");
+        }
+
+        if (samples.Length < 64)
+        {
+            return JitterResult.Invalid("Not enough samples for jitter analysis.");
+        }
+
+        var acSamples = SignalProcessor.RemoveDc(samples);
+        var segmentLength = ChooseWelchSegmentLength(acSamples.Length);
+        var overlap = segmentLength / 2;
+        var fftSize = NextPowerOfTwo(segmentLength);
+        var psd = SignalProcessor.ComputeWelchPsd(acSamples, sampleRate, segmentLength, overlap, windowType);
+
+        return AnalyzeFromPsd(
+            samples,
+            psd,
+            fftSize,
+            sampleRate,
+            calibration,
+            fundamentalHz,
+            harmonicNumber,
+            integrationLowHz,
+            integrationHighHz);
+    }
+
+    public static JitterResult AnalyzeFromPsd(
+        float[] samples,
+        double[] psd,
+        int welchFftSize,
         double sampleRate,
         PhaseDetectorCal calibration,
         double fundamentalHz,
@@ -56,30 +102,24 @@ public static class JitterAnalyzer
         var sigmaTDeg = sigmaPhiRad * (180.0 / Math.PI);
         var sigmaTFs = sigmaTSec * 1e15;
 
-        var segmentLength = ChooseWelchSegmentLength(acSamples.Length);
-        var overlap = segmentLength / 2;
-        var fftSize = NextPowerOfTwo(segmentLength);
-
-        var psd = SignalProcessor.ComputeWelchPsd(acSamples, sampleRate, segmentLength, overlap);
-        var integratedV = SignalProcessor.IntegrateBand(
-            psd,
-            sampleRate,
-            fftSize,
-            bandLowHz,
-            bandHighHz);
+        var integratedV = psd.Length > 0 && welchFftSize > 0
+            ? SignalProcessor.IntegrateBand(psd, sampleRate, welchFftSize, bandLowHz, bandHighHz)
+            : 0;
 
         var integratedPhiRad = integratedV / calibration.KpdVPerRad;
         var integratedTSec = integratedPhiRad / (2 * Math.PI * harmonicHz);
         var integratedTFs = integratedTSec * 1e15;
 
-        var (cumulativeFreqHz, cumulativeJitterFs) = SignalProcessor.ComputeCumulativeIntegratedJitter(
-            psd,
-            sampleRate,
-            fftSize,
-            bandLowHz,
-            bandHighHz,
-            calibration.KpdVPerRad,
-            harmonicHz);
+        var (cumulativeFreqHz, cumulativeJitterFs) = psd.Length > 0 && welchFftSize > 0
+            ? SignalProcessor.ComputeCumulativeIntegratedJitter(
+                psd,
+                sampleRate,
+                welchFftSize,
+                bandLowHz,
+                bandHighHz,
+                calibration.KpdVPerRad,
+                harmonicHz)
+            : (Array.Empty<double>(), Array.Empty<double>());
 
         var message = isClipping ? "Warning: input is clipping during measurement." : null;
 

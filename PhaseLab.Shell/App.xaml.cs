@@ -16,7 +16,8 @@ public partial class App : Application
 
     private async void OnStartup(object sender, StartupEventArgs e)
     {
-        ThemeService.Initialize();
+        var settings = ShellSettingsStore.Load();
+        ThemeService.Initialize(settings.Theme);
 
         _modules =
         [
@@ -24,7 +25,6 @@ public partial class App : Application
             new JitterMeasurementModule()
         ];
 
-        var settings = ShellSettingsStore.Load();
         var apiStartupError = await StartApiHostAsync(settings);
 
         MainWindow = new MainWindow(_modules, settings, apiStartupError);

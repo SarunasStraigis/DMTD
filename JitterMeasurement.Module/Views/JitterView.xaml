@@ -6,98 +6,78 @@
              FontFamily="Segoe UI">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
+
+        <Style x:Key="ToolbarButton" TargetType="Button" BasedOn="{StaticResource PlotOverlayToggleButton}">
+            <Setter Property="Margin" Value="0,0,4,0"/>
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.4"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="ToolbarComboBox" TargetType="ComboBox" BasedOn="{StaticResource StyledComboBox}">
+            <Setter Property="MinHeight" Value="24"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Padding" Value="6,2,20,2"/>
+            <Setter Property="Margin" Value="0,0,4,0"/>
+        </Style>
     </UserControl.Resources>
-    <Grid Margin="16">
+
+    <Grid Margin="12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>            
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="300"/>
+            <ColumnDefinition Width="320"/>
         </Grid.ColumnDefinitions>
 
-        <Border Grid.Row="0" Grid.ColumnSpan="2" Style="{StaticResource CardBorder}" Margin="0,0,0,8">
-            <StackPanel>
-                <TextBlock Text="Capture" Style="{StaticResource SectionHeaderText}"/>
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="Input device:" Style="{StaticResource LabelTextBlock}"/>
-                    <ComboBox Width="320" Style="{StaticResource StyledComboBox}"
-                              ItemsSource="{Binding Devices}" SelectedItem="{Binding SelectedDevice}"
-                              DisplayMemberPath="Name"/>
-                    <Button Content="Refresh" Command="{Binding RefreshDevicesCommand}"
-                            Style="{StaticResource SecondaryButton}" Margin="8,0,0,0" Padding="10,4"/>
-                    <TextBlock Text="Sample rate:" Style="{StaticResource LabelTextBlock}" Margin="16,0,8,0"/>
-                    <ComboBox Width="100" Style="{StaticResource StyledComboBox}"
-                              ItemsSource="{Binding SampleRates}" SelectedItem="{Binding SelectedSampleRate}"/>
-                    <TextBlock Style="{StaticResource SampleRateWarningIndicator}"
-                               Visibility="{Binding ShowSampleRateMismatchWarning, Converter={StaticResource BoolToVisibilityConverter}}">
-                        <TextBlock.ToolTip>
-                            <TextBlock Text="{Binding SampleRateMismatchToolTip}" TextWrapping="Wrap" MaxWidth="360"/>
-                        </TextBlock.ToolTip>
-                    </TextBlock>
-                    <TextBlock Text="Input:" Style="{StaticResource LabelTextBlock}" Margin="16,0,8,0"/>
-                    <ComboBox Width="60" Style="{StaticResource StyledComboBox}"
-                              ItemsSource="{Binding InputChannels}" SelectedItem="{Binding SelectedInputChannel}"/>
-                    <Button Command="{Binding StartStopCommand}" Width="88" Margin="16,0,0,0"
-                            Content="{Binding StartStopButtonText}">
-                        <Button.Style>
-                            <Style TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsCapturing}" Value="True">
-                                        <Setter Property="Background" Value="{DynamicResource AccentStopBrush}"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Button.Style>
-                    </Button>
-                    <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center" Margin="12,0,0,0"
-                               Foreground="{DynamicResource TextSecondaryBrush}"/>
-                </StackPanel>
+        <Border Grid.Row="0" Grid.ColumnSpan="2" Style="{StaticResource CardBorder}" Padding="12,8" Margin="0,0,0,8">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="f0 (MHz):" Style="{StaticResource LabelTextBlock}"/>
+                <TextBox Width="86" Style="{StaticResource StyledTextBox}"
+                         Text="{Binding FundamentalMHz, UpdateSourceTrigger=LostFocus}"
+                         KeyDown="CommitOnEnter_KeyDown"/>
+                <TextBlock Text="Harmonic N:" Style="{StaticResource LabelTextBlock}" Margin="14,0,6,0"/>
+                <TextBox Width="56" Style="{StaticResource StyledTextBox}"
+                         Text="{Binding HarmonicNumber, UpdateSourceTrigger=LostFocus}"
+                         KeyDown="CommitOnEnter_KeyDown"/>
+                <TextBlock Text="Integration (Hz):" Style="{StaticResource LabelTextBlock}" Margin="14,0,6,0">
+                    <TextBlock.ToolTip>
+                        <TextBlock Text="{Binding IntegrationBandToolTip}" TextWrapping="Wrap" MaxWidth="320"/>
+                    </TextBlock.ToolTip>
+                </TextBlock>
+                <TextBox Width="58" Style="{StaticResource StyledTextBox}"
+                         Text="{Binding IntegrationLowHz, UpdateSourceTrigger=LostFocus}"
+                         ToolTip="{Binding IntegrationBandToolTip}"
+                         KeyDown="CommitOnEnter_KeyDown"/>
+                <TextBlock Text="–" Style="{StaticResource LabelTextBlock}" Margin="4,0"/>
+                <TextBox Width="66" Style="{StaticResource StyledTextBox}"
+                         Text="{Binding IntegrationHighHz, UpdateSourceTrigger=LostFocus}"
+                         ToolTip="{Binding IntegrationBandToolTip}"
+                         KeyDown="CommitOnEnter_KeyDown"/>
+                <TextBlock Text="FFT view (kHz):" Style="{StaticResource LabelTextBlock}" Margin="14,0,6,0"/>
+                <TextBox Width="50" Style="{StaticResource StyledTextBox}"
+                         Text="{Binding FftViewMaxKHz, UpdateSourceTrigger=LostFocus}"
+                         KeyDown="CommitOnEnter_KeyDown"/>
+                <TextBlock Text="Window (ms):" Style="{StaticResource LabelTextBlock}" Margin="14,0,6,0"/>
+                <TextBox Width="58" Style="{StaticResource StyledTextBox}"
+                         Text="{Binding TimeWindowMs, UpdateSourceTrigger=LostFocus}"
+                         KeyDown="CommitOnEnter_KeyDown"/>
+                <Button Content="Calibrate" Command="{Binding CalibrateCommand}"
+                        Style="{StaticResource PrimaryButton}" Margin="14,0,0,0"/>
             </StackPanel>
         </Border>
 
-        <Border Grid.Row="1" Grid.ColumnSpan="2" Style="{StaticResource CardBorder}" Margin="0,0,0,8">
-            <StackPanel>
-                <TextBlock Text="Measurement" Style="{StaticResource SectionHeaderText}"/>
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="f0 (MHz):" Style="{StaticResource LabelTextBlock}"/>
-                    <TextBox Width="90" Style="{StaticResource StyledTextBox}"
-                             Text="{Binding FundamentalMHz, UpdateSourceTrigger=LostFocus}"/>
-                    <TextBlock Text="Harmonic N:" Style="{StaticResource LabelTextBlock}" Margin="16,0,8,0"/>
-                    <TextBox Width="60" Style="{StaticResource StyledTextBox}"
-                             Text="{Binding HarmonicNumber, UpdateSourceTrigger=LostFocus}"/>
-                    <TextBlock Text="Integration (Hz):" Style="{StaticResource LabelTextBlock}" Margin="16,0,8,0">
-                        <TextBlock.ToolTip>
-                            <TextBlock Text="{Binding IntegrationBandToolTip}" TextWrapping="Wrap" MaxWidth="320"/>
-                        </TextBlock.ToolTip>
-                    </TextBlock>
-                    <TextBox Width="60" Style="{StaticResource StyledTextBox}"
-                             Text="{Binding IntegrationLowHz, UpdateSourceTrigger=LostFocus}"
-                             ToolTip="{Binding IntegrationBandToolTip}"/>
-                    <TextBlock Text="–" Style="{StaticResource LabelTextBlock}" Margin="4,0"/>
-                    <TextBox Width="70" Style="{StaticResource StyledTextBox}"
-                             Text="{Binding IntegrationHighHz, UpdateSourceTrigger=LostFocus}"
-                             ToolTip="{Binding IntegrationBandToolTip}"/>
-                    <TextBlock Text="FFT view (kHz):" Style="{StaticResource LabelTextBlock}" Margin="16,0,8,0"/>
-                    <TextBox Width="50" Style="{StaticResource StyledTextBox}"
-                             Text="{Binding FftViewMaxKHz, UpdateSourceTrigger=LostFocus}"/>
-                    <TextBlock Text="Window (ms):" Style="{StaticResource LabelTextBlock}" Margin="16,0,8,0"/>
-                    <TextBox Width="60" Style="{StaticResource StyledTextBox}"
-                             Text="{Binding TimeWindowMs, UpdateSourceTrigger=LostFocus}"/>
-                    <Button Content="Calibrate" Command="{Binding CalibrateCommand}"
-                            Style="{StaticResource PrimaryButton}" Margin="16,0,0,0"/>
-                </StackPanel>
-            </StackPanel>
-        </Border>
-
-        <Grid Grid.Row="2" Grid.Column="0" Margin="0,0,8,0">
+        <Grid Grid.Row="1" Grid.Column="0" Margin="0,0,8,0">
             <Grid.RowDefinitions>
-                <RowDefinition Height="*"/>
-                <RowDefinition Height="*"/>
+                <RowDefinition Height="2*"/>
+                <RowDefinition Height="3*"/>
             </Grid.RowDefinitions>
-            <Border Grid.Row="0" Style="{StaticResource CardBorder}" Margin="0,0,0,8" Padding="12,12,12,8">
+
+            <Border Grid.Row="0" Style="{StaticResource CardBorder}" Margin="0,0,0,8" Padding="12,10,12,8">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -105,55 +85,227 @@
                     </Grid.RowDefinitions>
                     <Button x:Name="TimeAutoscaleButton" Grid.Row="0" Style="{StaticResource PlotOverlayToggleButton}"
                             Content="Auto: Off" Click="TimeAutoscaleButton_Click"
-                            HorizontalAlignment="Right" Margin="0,0,0,8"/>
+                            HorizontalAlignment="Right" Margin="0,0,0,6"/>
                     <ScottPlot:WpfPlot x:Name="TimePlot" Grid.Row="1"/>
                 </Grid>
             </Border>
-            <Border Grid.Row="1" Style="{StaticResource CardBorder}" Padding="12,12,12,8">
+
+            <Border Grid.Row="1" Style="{StaticResource CardBorder}" Padding="12,10,12,8">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
-                    <Button x:Name="FftAutoscaleButton" Grid.Row="0" Style="{StaticResource PlotOverlayToggleButton}"
-                            Content="Auto: Off" Click="FftAutoscaleButton_Click"
-                            HorizontalAlignment="Right" Margin="0,0,0,8"/>
-                    <ScottPlot:WpfPlot x:Name="FftPlot" Grid.Row="1"/>
+
+                    <Grid Grid.Row="0" Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <ComboBox Width="124" Style="{StaticResource ToolbarComboBox}"
+                                      ItemsSource="{Binding FftDisplayModeOptions}"
+                                      SelectedValue="{Binding SelectedFftDisplayMode}"
+                                      SelectedValuePath="Value" DisplayMemberPath="Label"
+                                      ToolTip="Spectrum Y-axis mode: full-window magnitude (dBFS) or Welch phase noise L(f) (dBc/Hz)."/>
+
+                            <ComboBox Width="74" Style="{StaticResource ToolbarComboBox}"
+                                      ItemsSource="{Binding AverageCountDisplayOptions}"
+                                      SelectedValue="{Binding SelectedAverageCount}"
+                                      SelectedValuePath="Value" DisplayMemberPath="Label"
+                                      ToolTip="Power-domain spectral averages (reduces noise-floor variance by 1/√N)."/>
+
+                            <Button Content="&#x21BA;" Command="{Binding ResetAverageCommand}"
+                                    Style="{StaticResource ToolbarButton}" Padding="6,2"
+                                    Visibility="{Binding ShowResetAverageButton, Converter={StaticResource BoolToVisibilityConverter}}"
+                                    ToolTip="Reset running spectral average and Max Hold."/>
+
+                            <TextBlock Text="{Binding CurrentAveragesText}"
+                                       FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"
+                                       VerticalAlignment="Center" Margin="0,0,6,0"
+                                       Visibility="{Binding ShowAveragesProgress, Converter={StaticResource BoolToVisibilityConverter}}"/>
+
+                            <Button x:Name="MaxHoldButton" Style="{StaticResource ToolbarButton}"
+                                    Content="Max Hold" Click="MaxHoldButton_Click"
+                                    ToolTip="Overlay peak envelope across frames to catch intermittent spurs."/>
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="RefMenuButton" Style="{StaticResource ToolbarButton}"
+                                    Content="{Binding RefButtonLabel}" Click="OpenMenuButton_Click"
+                                    ToolTip="Reference / noise-floor trace overlay and subtraction.">
+                                <Button.ContextMenu>
+                                    <ContextMenu Style="{StaticResource StyledContextMenu}">
+                                        <MenuItem Header="Capture reference trace" Style="{StaticResource StyledMenuItem}"
+                                                  Command="{Binding CaptureReferenceCommand}"/>
+                                        <MenuItem Header="Subtract noise floor" Style="{StaticResource StyledMenuItem}"
+                                                  IsCheckable="True"
+                                                  IsChecked="{Binding SubtractNoiseFloor, Mode=TwoWay}"
+                                                  IsEnabled="{Binding HasReferenceTrace}"/>
+                                        <Separator Style="{StaticResource StyledMenuSeparator}"/>
+                                        <MenuItem Header="Clear reference trace" Style="{StaticResource StyledMenuItem}"
+                                                  Command="{Binding ClearReferenceCommand}"/>
+                                    </ContextMenu>
+                                </Button.ContextMenu>
+                            </Button>
+
+                            <Button x:Name="OptionsMenuButton" Style="{StaticResource ToolbarButton}"
+                                    Content="Options &#x25BE;" Click="OpenMenuButton_Click"
+                                    ToolTip="{Binding OptionsToolTip}">
+                                <Button.ContextMenu>
+                                    <ContextMenu Style="{StaticResource StyledContextMenu}">
+                                        <MenuItem Header="Window function" Style="{StaticResource MenuSectionHeader}"/>
+                                        <MenuItem Header="Hann" Style="{StaticResource StyledMenuItem}"
+                                                  IsCheckable="True" IsChecked="{Binding IsWindowHann, Mode=TwoWay}"/>
+                                        <MenuItem Header="Blackman-Harris" Style="{StaticResource StyledMenuItem}"
+                                                  IsCheckable="True" IsChecked="{Binding IsWindowBlackmanHarris, Mode=TwoWay}"/>
+                                        <MenuItem Header="Flat-Top" Style="{StaticResource StyledMenuItem}"
+                                                  IsCheckable="True" IsChecked="{Binding IsWindowFlatTop, Mode=TwoWay}"/>
+                                        <Separator Style="{StaticResource StyledMenuSeparator}"/>
+                                        <MenuItem Header="Mains harmonic markers" Style="{StaticResource MenuSectionHeader}"/>
+                                        <MenuItem Header="Off" Style="{StaticResource StyledMenuItem}"
+                                                  IsCheckable="True" IsChecked="{Binding IsMainsOff, Mode=TwoWay}"/>
+                                        <MenuItem Header="50 Hz" Style="{StaticResource StyledMenuItem}"
+                                                  IsCheckable="True" IsChecked="{Binding IsMains50Hz, Mode=TwoWay}"/>
+                                        <MenuItem Header="60 Hz" Style="{StaticResource StyledMenuItem}"
+                                                  IsCheckable="True" IsChecked="{Binding IsMains60Hz, Mode=TwoWay}"/>
+                                    </ContextMenu>
+                                </Button.ContextMenu>
+                            </Button>
+
+                            <Button Style="{StaticResource ToolbarButton}"
+                                    Content="Export &#x25BE;" Click="OpenMenuButton_Click"
+                                    ToolTip="Export spectrum data (CSV) or chart image (PNG).">
+                                <Button.ContextMenu>
+                                    <ContextMenu Style="{StaticResource StyledContextMenu}">
+                                        <MenuItem Header="Export CSV (PSD &amp; L(f))..." Style="{StaticResource StyledMenuItem}"
+                                                  Command="{Binding ExportCsvCommand}"/>
+                                        <MenuItem Header="Export PNG chart..." Style="{StaticResource StyledMenuItem}"
+                                                  Click="ExportPngButton_Click"/>
+                                    </ContextMenu>
+                                </Button.ContextMenu>
+                            </Button>
+
+                            <Button x:Name="FftLogXButton" Style="{StaticResource ToolbarButton}"
+                                    Content="X: Linear" Click="FftLogXButton_Click"
+                                    ToolTip="Toggle linear / logarithmic frequency X-axis (skips 0 Hz DC bin in log mode)."/>
+
+                            <Button x:Name="FftAutoscaleButton" Style="{StaticResource ToolbarButton}"
+                                    Margin="0" Content="Auto: Off" Click="FftAutoscaleButton_Click"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <ScottPlot:WpfPlot x:Name="FftPlot" Grid.Row="1"
+                                       MouseMove="FftPlot_MouseMove"
+                                       MouseLeave="FftPlot_MouseLeave"/>
+
+                    <TextBlock x:Name="FftHoverReadout" Grid.Row="2"
+                               Text="Hover spectrum for frequency and level readout"
+                               FontFamily="Consolas" FontSize="11"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Margin="2,4,0,0" TextTrimming="CharacterEllipsis"/>
                 </Grid>
             </Border>
         </Grid>
 
-        <Border Grid.Row="2" Grid.Column="1" Style="{StaticResource CardBorder}" Padding="20,24">
-            <StackPanel VerticalAlignment="Center">
-                <TextBlock Text="{Binding PrimaryMetricTitle}" FontSize="13" FontWeight="SemiBold"
-                           Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,8"
-                           ToolTip="{Binding IntegratedJitterToolTip}"/>
-                <StackPanel Orientation="Horizontal" Margin="0,0,0,20">
-                    <TextBlock Text="{Binding PrimaryMetricValue}" Style="{StaticResource MetricsHeroValue}"/>
-                    <TextBlock Text="{Binding PrimaryMetricUnit}" Style="{StaticResource MetricsHeroUnit}"/>
+        <Border Grid.Row="1" Grid.Column="1" Style="{StaticResource CardBorder}" Padding="16,14">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                    <TextBlock Text="{Binding PrimaryMetricTitle}" FontSize="13" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,4"
+                               ToolTip="{Binding IntegratedJitterToolTip}"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                        <TextBlock Text="{Binding PrimaryMetricValue}" Style="{StaticResource MetricsHeroValue}"/>
+                        <TextBlock Text="{Binding PrimaryMetricUnit}" Style="{StaticResource MetricsHeroUnit}"/>
+                    </StackPanel>
+
+                    <TextBlock Text="{Binding SecondaryMetricTitle}" FontSize="13" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,4"
+                               ToolTip="{Binding RmsJitterToolTip}"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                        <TextBlock Text="{Binding SecondaryMetricValue}" Style="{StaticResource MetricsSecondaryValue}"/>
+                        <TextBlock Text="{Binding SecondaryMetricUnit}" Style="{StaticResource MetricsSecondaryUnit}"/>
+                    </StackPanel>
+
+                    <TextBlock Text="CLIP DETECTED" FontSize="13" FontWeight="Bold"
+                               Foreground="{DynamicResource WarningBrush}" Margin="0,0,0,10">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ShowClipWarning}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+
+                    <TextBlock Text="{Binding DetailMetrics}" Style="{StaticResource MetricsDetail}" Margin="0,0,0,12"/>
+
+                    <Border Height="1" Background="{DynamicResource SurfaceBorderBrush}" Margin="0,0,0,10"/>
+
+                    <!-- Manual & Measured Calibration Section -->
+                    <DockPanel Margin="0,0,0,6">
+                        <TextBlock Text="Calibration (FS)" Style="{StaticResource SectionHeaderText}" Margin="0"/>
+                        <Border DockPanel.Dock="Right" HorizontalAlignment="Right"
+                                Background="{DynamicResource InputBackgroundBrush}"
+                                BorderBrush="{DynamicResource SurfaceBorderBrush}"
+                                BorderThickness="1" CornerRadius="4" Padding="6,1">
+                            <TextBlock Text="{Binding CalibrationSourceLabel}" FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        </Border>
+                    </DockPanel>
+
+                    <Grid Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="8"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="Vpp (FS)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,2"/>
+                            <TextBox Style="{StaticResource StyledTextBox}" MinHeight="26" Padding="6,2"
+                                     Text="{Binding ManualVppText, UpdateSourceTrigger=LostFocus}"
+                                     KeyDown="CommitOnEnter_KeyDown"
+                                     ToolTip="Unlocked beat peak-to-peak amplitude in normalized Full Scale (FS). Editing sets Kpd = Vpp / 2."/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Kpd (FS/rad)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,2"/>
+                            <TextBox Style="{StaticResource StyledTextBox}" MinHeight="26" Padding="6,2"
+                                     Text="{Binding ManualKpdText, UpdateSourceTrigger=LostFocus}"
+                                     KeyDown="CommitOnEnter_KeyDown"
+                                     ToolTip="Phase detector slope Kpd in FS/rad. Editing sets Vpp = 2 × Kpd."/>
+                        </StackPanel>
+                    </Grid>
+
+                    <DockPanel Margin="0,0,0,12">
+                        <Button DockPanel.Dock="Right" Content="Clear" Command="{Binding ClearCalibrationCommand}"
+                                Style="{StaticResource ToolbarButton}" Margin="6,0,0,0"/>
+                        <TextBlock Text="Enter known Vpp or Kpd directly, or click Calibrate while unlocked."
+                                   FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"
+                                   TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </DockPanel>
+
+                    <Border Height="1" Background="{DynamicResource SurfaceBorderBrush}" Margin="0,0,0,10"/>
+
+                    <!-- Decade Jitter Budget -->
+                    <TextBlock Text="Decade Jitter Budget" Style="{StaticResource SectionHeaderText}" Margin="0,0,0,4"/>
+                    <TextBlock Text="{Binding DecadeBudgetText}" FontFamily="Consolas" FontSize="11.5"
+                               Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"
+                               LineHeight="18" Margin="0,0,0,12"/>
+
+                    <Border Height="1" Background="{DynamicResource SurfaceBorderBrush}" Margin="0,0,0,10"/>
+
+                    <!-- Top Discrete Spurs -->
+                    <TextBlock Text="Top Discrete Spurs" Style="{StaticResource SectionHeaderText}" Margin="0,0,0,4"/>
+                    <TextBlock Text="{Binding TopSpursText}" FontFamily="Consolas" FontSize="11.5"
+                               Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"
+                               LineHeight="18"/>
                 </StackPanel>
-                <TextBlock Text="{Binding SecondaryMetricTitle}" FontSize="13" FontWeight="SemiBold"
-                           Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,8"
-                           ToolTip="{Binding RmsJitterToolTip}"/>
-                <StackPanel Orientation="Horizontal" Margin="0,0,0,20">
-                    <TextBlock Text="{Binding SecondaryMetricValue}" Style="{StaticResource MetricsSecondaryValue}"/>
-                    <TextBlock Text="{Binding SecondaryMetricUnit}" Style="{StaticResource MetricsSecondaryUnit}"/>
-                </StackPanel>
-                <TextBlock Text="{Binding DetailMetrics}" Style="{StaticResource MetricsDetail}"/>
-                <TextBlock Text="CLIP DETECTED" FontSize="14" FontWeight="Bold"
-                           Foreground="{DynamicResource WarningBrush}" Margin="0,16,0,0">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="Visibility" Value="Collapsed"/>
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding ShowClipWarning}" Value="True">
-                                    <Setter Property="Visibility" Value="Visible"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
-            </StackPanel>
+            </ScrollViewer>
         </Border>
     </Grid>
 </UserControl>

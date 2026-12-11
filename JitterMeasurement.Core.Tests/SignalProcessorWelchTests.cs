@@ -172,6 +172,67 @@ public sealed class SignalProcessorWelchTests
         Assert.True(result.IntegratedTFs > 0);
     }
 
+    [Theory]
+    [InlineData(FftWindowType.Hann)]
+    [InlineData(FftWindowType.BlackmanHarris)]
+    [InlineData(FftWindowType.FlatTop)]
+    public void ComputeMagnitudeSpectrum_AllWindows_MatchTrueToneAmplitude(FftWindowType windowType)
+    {
+        const int n = 4096;
+        const double amplitude = 0.5;
+        const int toneBin = 64;
+        var toneHz = toneBin * SampleRate / n;
+        var samples = new float[n];
+        for (var i = 0; i < n; i++)
+        {
+            samples[i] = (float)(amplitude * Math.Sin(2.0 * Math.PI * toneHz * i / SampleRate));
+        }
+
+        var (_, magDb) = SignalProcessor.ComputeMagnitudeSpectrum(samples, SampleRate, removeDc: true, windowType);
+
+        var expectedDb = 20.0 * Math.Log10(amplitude); // -6.0206 dBFS
+        Assert.InRange(magDb[toneBin], expectedDb - 0.15, expectedDb + 0.15);
+    }
+
+    [Theory]
+    [InlineData(FftWindowType.Hann)]
+    [InlineData(FftWindowType.BlackmanHarris)]
+    [InlineData(FftWindowType.FlatTop)]
+    public void ComputeWelchPsd_AllWindows_PreserveTonePower(FftWindowType windowType)
+    {
+        const double toneHz = 5_000;
+        const double amplitude = 0.5;
+        const int sampleCount = (int)(SampleRate * 0.25);
+        var samples = new float[sampleCount];
+        for (var i = 0; i < sampleCount; i++)
+        {
+            samples[i] = (float)(amplitude * Math.Sin(2 * Math.PI * toneHz * i / SampleRate));
+        }
+
+        var ac = SignalProcessor.RemoveDc(samples);
+        var expectedRms = amplitude / Math.Sqrt(2);
+        var fftSize = NextPowerOfTwo(SegmentLength);
+        var psd = SignalProcessor.ComputeWelchPsd(ac, SampleRate, SegmentLength, Overlap, windowType);
+        var integratedRms = SignalProcessor.IntegrateBand(psd, SampleRate, fftSize, toneHz * 0.5, toneHz * 1.5);
+
+        Assert.InRange(integratedRms / expectedRms, 0.90, 1.10);
+    }
+
+    [Fact]
+    public void ComputePhaseNoiseDbcPerHz_KnownPsdAndKpd_MatchesFormula()
+    {
+        // S_V = 2e-10 FS^2/Hz, Kpd = 0.5 FS/rad => S_phi = 8e-10 rad^2/Hz => L(f) = 10*log10(4e-10) = -93.9794 dBc/Hz
+        var psd = new[] { 0.0, 2e-10, 2e-12 };
+        const double kpd = 0.5;
+
+        var phaseNoise = SignalProcessor.ComputePhaseNoiseDbcPerHz(psd, kpd);
+
+        Assert.Equal(3, phaseNoise.Length);
+        Assert.Equal(-250.0, phaseNoise[0], 6);
+        Assert.InRange(phaseNoise[1], -93.985, -93.975);
+        Assert.InRange(phaseNoise[2], -113.985, -113.975);
+    }
+
     private static double NextGaussian(Random rng)
     {
         var u1 = 1.0 - rng.NextDouble();

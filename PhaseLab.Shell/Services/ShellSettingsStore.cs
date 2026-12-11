@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using PhaseLab.UI;
 
 namespace PhaseLab.Shell.Services;
@@ -9,6 +10,7 @@ public sealed class ShellSettings
     public string ActiveModeId { get; set; } = "dmtd";
     public bool ApiEnabled { get; set; } = true;
     public int ApiPort { get; set; } = 8787;
+    public ThemePreference Theme { get; set; } = ThemePreference.System;
 }
 
 public static class ShellSettingsStore
@@ -17,7 +19,8 @@ public static class ShellSettingsStore
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true
+        PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
 
     public static ShellSettings Load() => LoadFromFile(PhaseLabPaths.ShellSettingsFile);

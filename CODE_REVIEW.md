@@ -152,37 +152,29 @@ Review notes from full codebase inspection (`PhaseLab.slnx`, v1.0.9). Check off 
 
 ## 6. Planned Features & Enhancements (Backlog)
 
-- [ ] **Manually editable calibration constant in Jitter tool**
-  - **Scope:** [MainViewModel.cs](JitterMeasurement.Module/ViewModels/MainViewModel.cs), [JitterView.xaml](JitterMeasurement.Module/Views/JitterView.xaml), [SavedSettings.cs](JitterMeasurement.Module/Services/SavedSettings.cs), [JitterApiModule.cs](JitterMeasurement.Module/Api/JitterApiModule.cs)
-  - **Details:**
-    - Allow entering/editing $K_{\text{pd}}$ (V/rad) and/or $V_{\text{pp}}$ directly in the UI (keeping $K_{\text{pd}} = V_{\text{pp}} / 2$ synchronized), rather than requiring a live unlocked beat capture every time.
-    - Persist manual calibration alongside measured calibration in `settings.json` and show whether the active calibration is measured vs. manual (plus a Clear/Reset option).
-    - Optionally support an input gain / ADC full-scale scaling factor so displayed voltages match real physical Volts.
+- [x] **Manually editable calibration constant in Jitter tool**
+  - **Scope:** [CalibrationService.cs](JitterMeasurement.Core/CalibrationService.cs), [PhaseDetectorCal.cs](JitterMeasurement.Core/Models/PhaseDetectorCal.cs), [MainViewModel.cs](JitterMeasurement.Module/ViewModels/MainViewModel.cs), [JitterView.xaml](JitterMeasurement.Module/Views/JitterView.xaml), [SavedSettings.cs](JitterMeasurement.Module/Services/SavedSettings.cs)
+  - **Resolution:**
+    - Added `CalibrationService.FromManualKpd` and `FromManualVpp` plus `PhaseDetectorCal.IsManual`.
+    - Added synchronized `Vpp (FS)` and `Kpd (FS/rad)` manual entry boxes (committing on `LostFocus` or `Enter`), a `Measured` / `Manual` / `Not set` source badge, and a `Clear` button in the Jitter panel, persisted in `settings.json` and recomputing analysis immediately even while paused.
 
-- [ ] **Jitter measurement FFT & noise analysis improvements**
-  - **Scope:** [SignalProcessor.cs](JitterMeasurement.Core/SignalProcessor.cs), [JitterAnalyzer.cs](JitterMeasurement.Core/JitterAnalyzer.cs), [MainViewModel.cs](JitterMeasurement.Module/ViewModels/MainViewModel.cs), [JitterView.xaml](JitterMeasurement.Module/Views/JitterView.xaml), [JitterView.xaml.cs](JitterMeasurement.Module/Views/JitterView.xaml.cs)
-  - **Data export:**
-    - Export FFT / PSD, $\mathcal{L}(f)$ (dBc/Hz), cumulative integrated jitter (fs), and time-domain snapshot to invariant-culture CSV with a metadata header (timestamp, sample rate, $f_0$, harmonic $N$, $K_{\text{pd}}$, integration band, RBW, averages), plus one-click plot PNG export.
-  - **Spectral averaging (variance reduction / cleaner trace):**
-    - Add configurable RMS/power PSD averaging (linear $N$-frame average or exponential EMA, with a Reset Average button and average counter).
-    - *Note on SNR:* Power averaging does not lower the true noise floor, but reduces noise-floor variance ("grass") by $1/\sqrt{N}$, making weak spurs, mains hum, and phase-noise shelves stand out clearly and stabilizing the integrated jitter readout.
-  - **Suggested noise analysis tools:**
-    - **Toggleable linear / log frequency X-axis:** Switch FFT / phase-noise plot between linear and logarithmic frequency axes (skipping the 0 Hz DC bin in log mode, with decade gridlines and persisted toggle state) so 10 Hz – 1 kHz 1/f noise, hum, vibration, and PLL loop peaks aren't compressed into the left edge.
-    - **$\mathcal{L}(f)$ (dBc/Hz) phase-noise view:** Compute $S_\phi(f) = S_V(f) / K_{\text{pd}}^2$ and $\mathcal{L}(f) = 10\log_{10}(S_\phi(f)/2)$ alongside or selectable against raw magnitude dB.
-    - **Multi-decade / segmented RBW Welch PSD:** Stitch finer RBW at low offsets (1–500 Hz) with wider RBW + more averages at high offsets (500 Hz – Nyquist) so both low-frequency resolution and high-frequency smoothness are achieved without huge latency.
-    - **Reference / noise-floor trace overlay & subtraction:** Save a reference trace (e.g., terminated mixer / ADC noise floor or previous DUT run) for visual comparison and optional power subtraction ($S_{\text{DUT}} = \max(0, S_{\text{meas}} - S_{\text{floor}})$), plus **Max Hold** to catch intermittent EMI/spurs.
-    - **Spur finder & mains harmonic markers:** Auto-detect top spurs with their frequency and individual jitter contribution (fs), and toggleable 50/60 Hz harmonic markers (`50/100/150...` Hz).
-    - **Per-decade jitter budget breakdown:** Display integrated jitter per decade (e.g. `10–100 Hz`, `100 Hz–1 kHz`, `1–10 kHz`, `10–96 kHz` in fs and % of total variance $\sigma^2$) to pinpoint which band dominates total jitter.
-    - **Selectable window functions & interactive cursors:** Offer Blackman-Harris (~92 dB sidelobe rejection for weak noise near strong spurs) and Flat-Top (accurate spur amplitude) alongside Hann, plus mouse hover readout and draggable integration-band markers.
+- [x] **Jitter measurement FFT & noise analysis improvements**
+  - **Scope:** [FftEnums.cs](JitterMeasurement.Core/FftEnums.cs), [SignalProcessor.cs](JitterMeasurement.Core/SignalProcessor.cs), [SpectralAverager.cs](JitterMeasurement.Core/SpectralAverager.cs), [NoiseAnalysis.cs](JitterMeasurement.Core/NoiseAnalysis.cs), [JitterAnalyzer.cs](JitterMeasurement.Core/JitterAnalyzer.cs), [MeasurementEngine.cs](JitterMeasurement.Core/MeasurementEngine.cs), [MainViewModel.cs](JitterMeasurement.Module/ViewModels/MainViewModel.cs), [JitterView.xaml](JitterMeasurement.Module/Views/JitterView.xaml), [JitterView.xaml.cs](JitterMeasurement.Module/Views/JitterView.xaml.cs)
+  - **Resolution:**
+    - **Toggleable linear / log frequency X-axis:** Added persisted `X: Linear` / `X: Log` toggle (positioned beside `Auto: On/Off` in the single-row FFT toolbar) with decade ticks, logarithmic minor gridlines, and 0 Hz DC bin skipping in log mode.
+    - **Phase-noise $\mathcal{L}(f)$ (dBc/Hz) view:** Added selectable `Magnitude (dBFS)` vs `Phase Noise L(f)` display mode computing $S_\phi(f) = S_V(f)/K_{\text{pd}}^2$ and $\mathcal{L}(f) = 10\log_{10}(S_\phi(f)/2)$.
+    - **Selectable windows:** Added `Hann`, `Blackman-Harris`, and `Flat-Top` window functions (under the themed `Options` menu) with coherent-gain amplitude calibration and Parseval-accurate Welch PSD normalization.
+    - **Spectral averaging, Max Hold & Reference / noise-floor subtraction:** Added thread-safe power-domain `SpectralAverager` (`1×`–`64×` averages with live counter and `↺` reset), `Max Hold` envelope overlay, and themed `Ref` menu (`Capture reference trace`, `Subtract noise floor` $\max(0, S_{\text{meas}} - S_{\text{ref}})$, `Clear reference trace`).
+    - **Noise diagnostics:** Added per-decade jitter budget breakdown (disjoint decade variance partitioning summing to 100%), top discrete spur finder (frequency, $\mathcal{L}(f)$ dBc/Hz, and individual fs jitter contribution), toggleable `50 Hz` / `60 Hz` mains harmonic markers (in `Options`), and live mouse-hover frequency/level/cumulative-jitter readout.
+    - **Export:** Added themed `Export` menu with invariant-culture CSV export (`NoiseAnalysis.ExportSnapshotCsv` with metadata header and `freq_hz,psd_fs2_per_hz,phase_noise_dbc_per_hz,cumulative_jitter_fs` columns) and one-click `PNG` chart export.
+    - *(Future optional follow-ups, if needed later: multi-decade stitched RBW Welch PSD, ADC physical-Volt gain factor, and draggable band markers.)*
 
-- [ ] **Fix crossed-out "Integrated jitter (fs)" right-axis label on Jitter FFT plot**
-  - **Where:** [JitterView.xaml.cs](JitterMeasurement.Module/Views/JitterView.xaml.cs#L114-L115), [JitterView.xaml.cs](JitterMeasurement.Module/Views/JitterView.xaml.cs#L159-L163)
-  - **Likely cause:** `FftPlot.Plot.Axes.AddRightAxis()` adds a *second* right axis alongside ScottPlot 5's built-in default `FftPlot.Plot.Axes.Right`, causing axis frame/tick rendering to overlap/cross through the rotated `"Integrated jitter (fs)"` label (or inspect `Label` styling / `Axes.Right` vs `AddRightAxis()`).
-  - **Fix:** Use the built-in `FftPlot.Plot.Axes.Right` (or remove/hide the duplicate right axis frame line) and verify visually in both Light and Dark themes.
+- [x] **Fix crossed-out "Integrated jitter (fs)" right-axis label on Jitter FFT plot**
+  - **Where:** [JitterView.xaml.cs](JitterMeasurement.Module/Views/JitterView.xaml.cs)
+  - **Resolution:** Replaced duplicate `FftPlot.Plot.Axes.AddRightAxis()` with ScottPlot 5's built-in `FftPlot.Plot.Axes.Right`, hiding ticks and label text (`EmptyTickGenerator`) when uncalibrated and reserving `MinimumSize = 54` with `NumericAutomatic` ticks when cumulative jitter is displayed. Visually verified clean rendering without frame-line overlap.
 
-- [ ] **Add UI theme switcher (System / Light / Dark)**
-  - **Where:** [MainWindow.xaml](PhaseLab.Shell/MainWindow.xaml), [MainWindow.xaml.cs](PhaseLab.Shell/MainWindow.xaml.cs), [ShellSettingsStore.cs](PhaseLab.Shell/Services/ShellSettingsStore.cs), [ThemeService.cs](PhaseLab.UI/ThemeService.cs)
-  - **Cause:** `ThemeService` currently only follows the Windows registry (`AppsUseLightTheme`) with no UI control to switch themes inside PhaseLab.
-  - **Fix:** Add a theme selector/toggle (`System`, `Light`, `Dark`) in the Shell toolbar, persist the preference in `%AppData%\PhaseLab\settings.json` (`theme`), and only auto-follow Windows registry changes when set to `System`.
+- [x] **Add UI theme switcher (System / Light / Dark)**
+  - **Where:** [AppTheme.cs](PhaseLab.UI/AppTheme.cs), [ThemeService.cs](PhaseLab.UI/ThemeService.cs), [WindowThemeHelper.cs](PhaseLab.UI/WindowThemeHelper.cs), [ShellSettingsStore.cs](PhaseLab.Shell/Services/ShellSettingsStore.cs), [App.xaml.cs](PhaseLab.Shell/App.xaml.cs), [MainWindow.xaml](PhaseLab.Shell/MainWindow.xaml), [MainWindow.xaml.cs](PhaseLab.Shell/MainWindow.xaml.cs)
+  - **Resolution:** Added `ThemePreference` (`System`, `Light`, `Dark`) selector in the compact unified Shell toolbar (alongside inline module capture controls and version in the window title bar), synced native Windows 10/11 title bar colors via DWM (`DWMWA_USE_IMMERSIVE_DARK_MODE`, `DWMWA_CAPTION_COLOR`, `DWMWA_TEXT_COLOR`), persisted `theme` in `%AppData%\PhaseLab\settings.json`, and guarded `UserPreferenceChanged` so OS theme changes only apply when set to `System`.
 
 
