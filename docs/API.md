@@ -8,7 +8,7 @@ PhaseLab exposes a small **localhost-only REST API** while the desktop app is ru
 - **Interactive docs:** [http://127.0.0.1:8787/docs](http://127.0.0.1:8787/docs)
 - **OpenAPI spec:** [http://127.0.0.1:8787/openapi/v1.json](http://127.0.0.1:8787/openapi/v1.json)
 
-The API starts automatically when PhaseLab launches (unless disabled in settings). It binds to **127.0.0.1 only** — no authentication is required.
+The API starts automatically when PhaseLab launches (unless disabled in settings). It binds to **127.0.0.1 only** — no authentication is required. If the configured port is already in use, PhaseLab still launches normally and shows a `⚠ API` warning in the top bar.
 
 ## Configuration
 
@@ -18,14 +18,17 @@ Settings file: `%AppData%\PhaseLab\settings.json`
 {
   "activeModeId": "dmtd",
   "apiEnabled": true,
-  "apiPort": 8787
+  "apiPort": 8787,
+  "theme": "system"
 }
 ```
 
 | Field | Default | Description |
 |-------|---------|-------------|
+| `activeModeId` | `"dmtd"` | Last active UI module (`dmtd` or `jitter`) |
 | `apiEnabled` | `true` | Start the embedded API server on launch |
 | `apiPort` | `8787` | TCP port (localhost only) |
+| `theme` | `"system"` | UI color theme (`system`, `light`, or `dark`) |
 
 ## Quick start
 
@@ -94,9 +97,11 @@ curl -X POST http://127.0.0.1:8787/api/modules/jitter/actions/calibrate
 
 `inputChannel` applies to the Jitter module only.
 
+Only one module may capture at a time; starting capture while another module is active returns **409 Conflict**.
+
 ## Snapshot format
 
-Every `/snapshot` response shares the same envelope:
+Every `/snapshot` response shares the same envelope (documented with typed `oneOf` `data` schemas in `/openapi/v1.json`):
 
 ```json
 {
@@ -131,14 +136,14 @@ The `data` object is module-specific.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `jitterRmsFs` | number | RMS jitter (fs) |
-| `integratedFs` | number | Band-limited integrated jitter (fs) |
-| `sigmaVRms` | number | RMS voltage noise |
+| `jitterRmsFs` | number | Full-bandwidth RMS jitter (fs) |
+| `integratedFs` | number | Band-limited Welch integrated jitter (fs) |
+| `sigmaVRms` | number | RMS amplitude noise (normalized FS) |
 | `sigmaPhiRad` | number | Phase noise (rad) |
-| `harmonicFrequencyHz` | number | Measured harmonic frequency |
-| `calibrated` | bool | Calibration present |
-| `vpp` | number | Peak-to-peak voltage |
-| `kpdVPerRad` | number | Phase detector gain (V/rad) |
+| `harmonicFrequencyHz` | number | Measured harmonic frequency (Hz) |
+| `calibrated` | bool | Calibration present (measured or manual) |
+| `vpp` | number | Peak-to-peak calibration amplitude (FS) |
+| `kpdVPerRad` | number | Phase detector gain $K_{\text{pd}}$ (FS/rad) |
 | `isClipping` | bool | Input clipping detected |
 | `isValid` | bool | Measurement valid |
 | `message` | string | Status or error message |
@@ -163,7 +168,13 @@ List available actions: `GET /api/modules/dmtd` → `actions` array.
 | dmtd | `session-reset` | Reset session metrics and plot |
 | jitter | `calibrate` | Run phase-detector calibration |
 
-Failed preconditions return **409** with a JSON body: `{"detail": "..."}`.
+Error responses return a structured JSON body `{"detail": "..."}`:
+
+- **404** — unknown module id, action id, or device id.
+- **409** — failed precondition (e.g. capture already running on this or another module, invalid sample rate, no device selected, clipping during calibration).
+- **499** — client cancelled the request.
+- **500** — unexpected internal server error.
+- **503** — UI thread unavailable or timed out.
 
 ## Polling guidance
 

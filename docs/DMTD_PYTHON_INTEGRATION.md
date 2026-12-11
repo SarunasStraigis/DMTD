@@ -281,10 +281,12 @@ finally:
 
 | HTTP | Meaning |
 |------|---------|
-| Connection refused | PhaseLab not running or `apiEnabled: false` |
-| 404 | Wrong module id or device id |
-| 409 | Precondition failed (e.g. capture already running, no device, invalid sample rate) — read `detail` |
-| 503 | UI thread unavailable (rare; retry) |
+| Connection refused | PhaseLab not running, `apiEnabled: false`, or port conflict (check toolbar warning) |
+| 404 | Wrong module id, action id, or device id |
+| 409 | Precondition failed (e.g. capture already running on DMTD or Jitter, no device, invalid sample rate) — read `detail` |
+| 499 | Request cancelled by client |
+| 500 | Unexpected server error — read `detail` |
+| 503 | UI thread unavailable or timed out (retry) |
 
 Always check `capturing` and `statusText` in the snapshot; they explain rate mismatch warnings and device issues.
 
@@ -303,7 +305,7 @@ Always check `capturing` and `statusText` in the snapshot; they explain rate mis
 `%AppData%\PhaseLab\settings.json` — shell / API:
 
 ```json
-{ "apiEnabled": true, "apiPort": 8787, "activeModeId": "dmtd" }
+{ "activeModeId": "dmtd", "apiEnabled": true, "apiPort": 8787, "theme": "system" }
 ```
 
 `%AppData%\PhaseLab\Dmtd\settings.json` — DMTD DSP (camelCase JSON):
@@ -337,4 +339,4 @@ Integrate DMTD phase/delay measurement from PhaseLab into my Python script.
 
 ## Version
 
-Written for PhaseLab **v1.0.6+** (localhost module API). If OpenAPI and this doc disagree, prefer the running server’s `/openapi/v1.json`.
+Written for PhaseLab **v1.1.0+** (localhost module API). If OpenAPI and this doc disagree, prefer the running server’s `/openapi/v1.json`.

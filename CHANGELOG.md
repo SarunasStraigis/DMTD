@@ -4,6 +4,30 @@ All notable changes to PhaseLab are documented here. Format follows [Keep a Chan
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-11
+
+### Added
+
+- **UI:** Theme selector (`System`, `Light`, `Dark`) in the shell toolbar with persistence in `%AppData%\PhaseLab\settings.json` (`theme`) and native Windows 10/11 title bar color syncing via DWM.
+- **Jitter:** Manually editable calibration constants (`Vpp (FS)` and `Kpd (FS/rad)` kept synchronized via $K_{\text{pd}} = V_{\text{pp}} / 2$) with `Measured` / `Manual` / `Not set` badge and `Clear` button.
+- **Jitter:** FFT & phase-noise analysis suite — selectable `Magnitude (dBFS)` / `Phase Noise L(f) (dBc/Hz)` display mode, toggleable `X: Linear` / `X: Log` frequency axis with decade ticks and minor gridlines, selectable window functions (`Hann`, `Blackman-Harris`, `Flat-Top`), power-domain spectral averaging (`1×`–`64×`), `Max Hold` envelope, `Reference` / noise-floor capture with optional power subtraction, `50 Hz` / `60 Hz` mains harmonic markers, per-decade jitter budget breakdown, top discrete spur finder, live mouse-hover frequency/level/cumulative-jitter readout, and invariant-culture CSV + PNG chart export.
+- **DMTD:** Continuous `Auto: On/Off` autoscale toggle above the phase plot and `refFrequencyHz` field in REST API snapshots.
+- **Testing & CI:** Added `PhaseLab.Api.Tests` and expanded unit test coverage to 62 tests across `Dmtd.Core.Tests`, `JitterMeasurement.Core.Tests`, and `PhaseLab.Api.Tests`; CI and release workflows now build and run tests on `.NET 10`.
+
+### Changed
+
+- **Platform:** Upgraded all projects and CI/release workflows from `.NET 8` to `.NET 10` (`net10.0` / `net10.0-windows10.0.19041.0`) and `Microsoft.Data.Sqlite` `10.0.16`.
+- **UI:** Unified the top shell bar to host module capture controls inline beside the mode selector, moved the app version to the window title bar, and organized Jitter FFT controls into a single-row toolbar with themed `Ref`, `Options`, and `Export` menus.
+- **DMTD:** Upgraded differential phase estimation to complex differential IQ ($Z_A Z_B^*$) with zero-allocation demodulation, Hann-windowed log-parabolic FFT peak estimation, circular phase statistics, 16/24/32-bit PCM & `WAVEFORMATEXTENSIBLE` decoding, and streaming background CSV export.
+- **Jitter:** Aligned unit labels to normalized full-scale (`FS`, `mFS`, `dBFS`), moved FFT/Welch DSP onto a single-flight background task, and dynamically sized Welch segments (`16..65,536`) for low-frequency resolution.
+- **API:** Added cross-module capture exclusivity (`409 Conflict` when another module is capturing), structured JSON error middleware (`499`/`500`), timeout-protected UI marshaling, and typed OpenAPI `oneOf` snapshot schemas.
+
+### Fixed
+
+- **API:** Fixed DMTD `POST /capture/start` returning `409` due to async startup race (`StartCaptureAsync`) and handled API port conflicts gracefully with a toolbar warning instead of failing startup.
+- **Jitter:** Fixed $K_{\text{pd}}$ degree conversion (`vpk * Math.PI / 180`), clipped calibration rejection with robust outlier-trimmed `Vpp`, Hann coherent gain in magnitude spectrum, Welch PSD Nyquist bin, `IntegrationBand.Clamp` when `lowHz > Nyquist`, thread-safe `AudioRingBuffer.Resize`, and crossed-out `"Integrated jitter (fs)"` right-axis label in ScottPlot 5.
+- **Persistence & Concurrency:** Fixed locale-dependent CSV decimal formatting across DMTD & Jitter exports, aligned JSON settings casing to camelCase (case-insensitive read) with atomic temp-file writes, enabled SQLite WAL mode with drain-on-dispose, disposed WASAPI COM handles, and fixed WPF theme subscription leaks and unvalidated numeric inputs.
+
 ## [1.0.9] - 2026-06-05
 
 ### Changed
