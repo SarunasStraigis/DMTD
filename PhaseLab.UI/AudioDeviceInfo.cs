@@ -1,7 +1,6 @@
 using NAudio.CoreAudioApi;
-using NAudio.Wave;
 
-namespace Dmtd.Module.Services;
+namespace PhaseLab.UI;
 
 public sealed class AudioDeviceInfo
 {
@@ -21,25 +20,19 @@ public static class AudioDeviceEnumerator
         {
             using (endpoint)
             {
-                devices.Add(new AudioDeviceInfo { Id = endpoint.ID, Name = endpoint.FriendlyName });
+                devices.Add(new AudioDeviceInfo
+                {
+                    Id = endpoint.ID,
+                    Name = endpoint.FriendlyName
+                });
             }
         }
 
         return devices;
     }
+}
 
-    public static IReadOnlyList<AudioDeviceInfo> GetOutputDevices()
-    {
-        using var enumerator = new MMDeviceEnumerator();
-        var devices = new List<AudioDeviceInfo>();
-        foreach (var endpoint in enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
-        {
-            using (endpoint)
-            {
-                devices.Add(new AudioDeviceInfo { Id = endpoint.ID, Name = endpoint.FriendlyName });
-            }
-        }
-
-        return devices;
-    }
+public static class AudioCaptureSampleRates
+{
+    public static readonly IReadOnlyList<int> Standard = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
 }

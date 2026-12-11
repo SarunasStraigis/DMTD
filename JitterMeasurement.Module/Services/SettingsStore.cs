@@ -1,4 +1,5 @@
 using JitterMeasurement.Core.Models;
+using PhaseLab.UI;
 using System.IO;
 using System.Text.Json;
 
@@ -13,13 +14,11 @@ public static class SettingsStore
         PropertyNameCaseInsensitive = true
     };
 
-    private static string SettingsDirectory =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PhaseLab", "JitterMeasurement");
+    private static string SettingsDirectory => PhaseLabPaths.JitterSettingsDirectory;
 
-    private static string SettingsFilePath => Path.Combine(SettingsDirectory, "settings.json");
+    private static string SettingsFilePath => PhaseLabPaths.JitterSettingsFile;
 
-    private static string LegacySettingsFilePath =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "JitterMeasurement", "settings.json");
+    private static string LegacySettingsFilePath => PhaseLabPaths.LegacyJitterSettingsFile;
 
     public static SavedSettings Load()
     {

@@ -20,13 +20,6 @@ public static class WasapiCaptureFormat
         return new CaptureMixFormat(mix.SampleRate, Math.Max(1, mix.Channels));
     }
 
-    public static bool IsSharedFormatSupported(string? deviceId, int sampleRate, int channels)
-    {
-        using var device = ResolveDevice(deviceId);
-        var format = WaveFormat.CreateIeeeFloatWaveFormat(sampleRate, channels);
-        return device.AudioClient.IsFormatSupported(AudioClientShareMode.Shared, format);
-    }
-
     public static MMDevice ResolveDevice(string? deviceId)
     {
         using var enumerator = new MMDeviceEnumerator();

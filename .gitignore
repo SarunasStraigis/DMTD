@@ -11,3 +11,7 @@
 dist/
 publish/
 Releases/
+
+# Python
+__pycache__/
+*.py[cod]

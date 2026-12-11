@@ -132,21 +132,21 @@ Review notes from full codebase inspection (`PhaseLab.slnx`, v1.0.9). Check off 
 
 ## 5. Architecture, Testing, CI & Hygiene
 
-- [ ] **CI skips `JitterMeasurement.Core.Tests`; Release runs no tests**
-  - **Where:** [.github/workflows/ci.yml](.github/workflows/ci.yml#L27), [.github/workflows/release.yml](.github/workflows/release.yml)
-  - **Fix:** Run `dotnet test PhaseLab.slnx -c Release --no-build` in CI and add a build+test step to `release.yml` before packing/uploading.
+- [x] **CI skips `JitterMeasurement.Core.Tests`; Release runs no tests**
+  - **Where:** [.github/workflows/ci.yml](.github/workflows/ci.yml#L27), [.github/workflows/release.yml](.github/workflows/release.yml#L35-L43)
+  - **Resolution:** Updated `ci.yml` to run `dotnet test PhaseLab.slnx -c Release --no-build --verbosity normal` and added Restore + Build + Test steps to `release.yml` prior to publishing and packing.
 
-- [ ] **Thin test coverage**
-  - **Where:** [Dmtd.Core.Tests/](Dmtd.Core.Tests/), [JitterMeasurement.Core.Tests/](JitterMeasurement.Core.Tests/)
-  - **Gaps:** No tests for `FreqEstimator.FftPeak`, `FreqSource.AvgAb`, non-integer beat cycles, phase slips, `CalibrationService`, `JitterAnalyzer`, ViewModels, or `PhaseLab.Api.Host`. *(Note: `xUnit1031` warning and `repaired` disposal leak in `PhaseHistoryStoreTests` are now fixed.)*
+- [x] **Thin test coverage**
+  - **Where:** [Dmtd.Core.Tests/](Dmtd.Core.Tests/), [JitterMeasurement.Core.Tests/](JitterMeasurement.Core.Tests/), [PhaseLab.Api.Tests/](PhaseLab.Api.Tests/)
+  - **Resolution:** Expanded solution coverage from 12 to 41 tests across 3 test projects (`Dmtd.Core.Tests`: 19, `JitterMeasurement.Core.Tests`: 16, `PhaseLab.Api.Tests`: 6), covering `FreqEstimator.FftPeak`, `FreqSource.AvgAb`, half-integer cycle zero-slip demodulation, circular stats, `DmtdSettingsStore`, `PhaseHistoryStore` locale/drain/streaming CSV, `CalibrationService`, `JitterAnalyzer`, `IntegrationBand`, `AudioRingBuffer`, and `PhaseLabApiHost` HTTP endpoints & OpenAPI schemas.
 
-- [ ] **Code duplication, ownership & cleanup**
-  - **Where:** [AppDataPaths.cs](Dmtd.Core/AppDataPaths.cs), [Dmtd.Module/](Dmtd.Module/), [JitterMeasurement.Module/](JitterMeasurement.Module/), [.gitignore](.gitignore)
-  - **Issues:**
-    - `AppDataPaths` lives in `Dmtd.Core` despite defining Shell/Jitter paths (while Shell and Jitter duplicate those paths).
-    - Duplicated `AudioDeviceInfo`, `RelayCommand`, and WASAPI device enumeration/capture across modules, with inconsistent sample-rate lists (`44.1/48/96/192` vs `44.1/48/88.2/96/176.4/192 kHz`). *(Consolidated `OnUi` into `PhaseLab.UI.UiDispatcher` in Section 4.)*
-    - Unused dead code (`AudioDeviceEnumerator.GetOutputDevices`, `CalibrationService.Calibrate`, `SignalProcessor.DecimateForDisplay`, `WasapiCaptureFormat.IsSharedFormatSupported`). *(Removed `DmtdCaptureService.ApplySettings`, `_processorConfig`, `_lastSlipK`, `_lastSlipStepRad`, and `JitterView.DisposeViewModel` in Section 3.)*
-    - `SkiaSharp.Views.WPF 3.119.0` triggers `NU1701` warnings on `net8.0-windows`, and `.gitignore` is missing Python rules (`__pycache__/`, `*.pyc`).
+- [x] **Code duplication, ownership & cleanup**
+  - **Where:** [PhaseLab.UI/](PhaseLab.UI/), [Dmtd.Core/AppDataPaths.cs](Dmtd.Core/AppDataPaths.cs), [Dmtd.Module/](Dmtd.Module/), [JitterMeasurement.Module/](JitterMeasurement.Module/), [PhaseLab.Shell/](PhaseLab.Shell/), [.gitignore](.gitignore)
+  - **Resolution:**
+    - Scoped `Dmtd.Core.AppDataPaths` strictly to DMTD and created shared `PhaseLab.UI.PhaseLabPaths` for Shell & Jitter settings paths.
+    - Consolidated duplicated `AudioDeviceInfo`, `AudioDeviceEnumerator`, `AudioCaptureSampleRates.Standard` (`44.1/48/88.2/96/176.4/192 kHz`), `RelayCommand`, and `UiDispatcher` into `PhaseLab.UI` (deleting `Dmtd.Module/Services/AudioDevices.cs` and duplicate classes/methods).
+    - Removed unused dead code (`AudioDeviceEnumerator.GetOutputDevices`, `CalibrationService.Calibrate`, `SignalProcessor.DecimateForDisplay`, `WasapiCaptureFormat.IsSharedFormatSupported`, plus earlier Section 3 cleanups).
+    - Upgraded WPF project TFMs to `net8.0-windows10.0.19041.0` so `SkiaSharp.Views.WPF 3.119.0` resolves its native .NET 8 assembly (eliminating all `NU1701` warnings), and added Python ignore rules (`__pycache__/`, `*.py[cod]`) to `.gitignore`.
 
 ---
 
@@ -174,4 +174,15 @@ Review notes from full codebase inspection (`PhaseLab.slnx`, v1.0.9). Check off 
     - **Spur finder & mains harmonic markers:** Auto-detect top spurs with their frequency and individual jitter contribution (fs), and toggleable 50/60 Hz harmonic markers (`50/100/150...` Hz).
     - **Per-decade jitter budget breakdown:** Display integrated jitter per decade (e.g. `10–100 Hz`, `100 Hz–1 kHz`, `1–10 kHz`, `10–96 kHz` in fs and % of total variance $\sigma^2$) to pinpoint which band dominates total jitter.
     - **Selectable window functions & interactive cursors:** Offer Blackman-Harris (~92 dB sidelobe rejection for weak noise near strong spurs) and Flat-Top (accurate spur amplitude) alongside Hann, plus mouse hover readout and draggable integration-band markers.
+
+- [ ] **Fix crossed-out "Integrated jitter (fs)" right-axis label on Jitter FFT plot**
+  - **Where:** [JitterView.xaml.cs](JitterMeasurement.Module/Views/JitterView.xaml.cs#L114-L115), [JitterView.xaml.cs](JitterMeasurement.Module/Views/JitterView.xaml.cs#L159-L163)
+  - **Likely cause:** `FftPlot.Plot.Axes.AddRightAxis()` adds a *second* right axis alongside ScottPlot 5's built-in default `FftPlot.Plot.Axes.Right`, causing axis frame/tick rendering to overlap/cross through the rotated `"Integrated jitter (fs)"` label (or inspect `Label` styling / `Axes.Right` vs `AddRightAxis()`).
+  - **Fix:** Use the built-in `FftPlot.Plot.Axes.Right` (or remove/hide the duplicate right axis frame line) and verify visually in both Light and Dark themes.
+
+- [ ] **Add UI theme switcher (System / Light / Dark)**
+  - **Where:** [MainWindow.xaml](PhaseLab.Shell/MainWindow.xaml), [MainWindow.xaml.cs](PhaseLab.Shell/MainWindow.xaml.cs), [ShellSettingsStore.cs](PhaseLab.Shell/Services/ShellSettingsStore.cs), [ThemeService.cs](PhaseLab.UI/ThemeService.cs)
+  - **Cause:** `ThemeService` currently only follows the Windows registry (`AppsUseLightTheme`) with no UI control to switch themes inside PhaseLab.
+  - **Fix:** Add a theme selector/toggle (`System`, `Light`, `Dark`) in the Shell toolbar, persist the preference in `%AppData%\PhaseLab\settings.json` (`theme`), and only auto-follow Windows registry changes when set to `System`.
+
 

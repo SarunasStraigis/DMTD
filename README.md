@@ -12,7 +12,7 @@ The app checks for updates on startup and prompts before installing.
 
 ## Development
 
-**Requirements:** Windows 10/11 x64, [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
+**Requirements:** Windows 10/11 x64, [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
 
 ```powershell
 dotnet run --project PhaseLab.Shell/PhaseLab.Shell.csproj

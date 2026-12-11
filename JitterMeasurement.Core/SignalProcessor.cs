@@ -329,29 +329,6 @@ public static class SignalProcessor
         return axis;
     }
 
-    public static float[] DecimateForDisplay(float[] samples, int maxPoints)
-    {
-        if (samples.Length <= maxPoints)
-        {
-            return samples;
-        }
-
-        var step = (double)samples.Length / maxPoints;
-        var result = new float[maxPoints];
-        for (var i = 0; i < maxPoints; i++)
-        {
-            var index = (int)(i * step);
-            if (index >= samples.Length)
-            {
-                index = samples.Length - 1;
-            }
-
-            result[i] = samples[index];
-        }
-
-        return result;
-    }
-
     public static (double[] TimeSeconds, float[] Values) DecimateForDisplayWithTime(
         float[] samples,
         int maxPoints,

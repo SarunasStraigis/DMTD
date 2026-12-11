@@ -52,7 +52,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _ringBuffer = new AudioRingBuffer(ComputeRingCapacity(_settings.SampleRate, _settings.TimeWindowMs));
 
         Devices = _devices;
-        foreach (var device in AudioCaptureService.GetInputDevices())
+        foreach (var device in AudioDeviceEnumerator.GetInputDevices())
         {
             _devices.Add(device);
         }
@@ -60,7 +60,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _selectedDevice = ResolveDevice(_settings.DeviceId);
         _storedCalibration = _savedSettings.Calibration is { IsValid: true, KpdVPerRad: > 0 } cal ? cal : null;
 
-        SampleRates = new[] { 44100, 48000, 88200, 96000, 176400, 192000 };
+        SampleRates = AudioCaptureSampleRates.Standard;
 
         StartStopCommand = new RelayCommand(ToggleCapture, () => SelectedDevice is not null);
         RefreshDevicesCommand = new RelayCommand(RefreshDevices);
@@ -427,7 +427,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     {
         var previousId = _selectedDevice?.Id ?? _settings.DeviceId;
         _devices.Clear();
-        foreach (var device in AudioCaptureService.GetInputDevices())
+        foreach (var device in AudioDeviceEnumerator.GetInputDevices())
         {
             _devices.Add(device);
         }
@@ -782,26 +782,4 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _capture.Dispose();
         PersistSettings();
     }
-}
-
-internal sealed class RelayCommand : ICommand
-{
-    private readonly Action _execute;
-    private readonly Func<bool>? _canExecute;
-
-    public RelayCommand(Action execute, Func<bool>? canExecute = null)
-    {
-        _execute = execute;
-        _canExecute = canExecute;
-    }
-
-    public event EventHandler? CanExecuteChanged
-    {
-        add => CommandManager.RequerySuggested += value;
-        remove => CommandManager.RequerySuggested -= value;
-    }
-
-    public bool CanExecute(object? parameter) => _canExecute?.Invoke() ?? true;
-
-    public void Execute(object? parameter) => _execute();
 }

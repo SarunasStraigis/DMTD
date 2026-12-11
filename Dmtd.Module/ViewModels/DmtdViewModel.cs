@@ -76,7 +76,7 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
         InputDevices = new ObservableCollection<AudioDeviceInfo>(AudioDeviceEnumerator.GetInputDevices());
         _selectedInputDevice = ResolveDevice(InputDevices, _settings.DeviceId);
 
-        SampleRates = new[] { 44100, 48000, 96000, 192000 };
+        SampleRates = AudioCaptureSampleRates.Standard;
 
         FreqEstimatorOptions =
         [
@@ -1485,25 +1485,4 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
         _capture.Dispose();
         PersistSettings();
     }
-}
-
-internal sealed class RelayCommand : ICommand
-{
-    private readonly Action _execute;
-    private readonly Func<bool>? _canExecute;
-
-    public RelayCommand(Action execute, Func<bool>? canExecute = null)
-    {
-        _execute = execute;
-        _canExecute = canExecute;
-    }
-
-    public event EventHandler? CanExecuteChanged
-    {
-        add => System.Windows.Input.CommandManager.RequerySuggested += value;
-        remove => System.Windows.Input.CommandManager.RequerySuggested -= value;
-    }
-
-    public bool CanExecute(object? parameter) => _canExecute?.Invoke() ?? true;
-    public void Execute(object? parameter) => _execute();
 }

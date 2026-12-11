@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using PhaseLab.UI;
 
 namespace PhaseLab.Shell.Services;
 
@@ -19,12 +20,7 @@ public static class ShellSettingsStore
         PropertyNameCaseInsensitive = true
     };
 
-    private static string SettingsDirectory =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PhaseLab");
-
-    private static string SettingsFilePath => Path.Combine(SettingsDirectory, "settings.json");
-
-    public static ShellSettings Load() => LoadFromFile(SettingsFilePath);
+    public static ShellSettings Load() => LoadFromFile(PhaseLabPaths.ShellSettingsFile);
 
     public static ShellSettings LoadFromFile(string filePath)
     {
@@ -50,7 +46,7 @@ public static class ShellSettingsStore
         }
     }
 
-    public static void Save(ShellSettings settings) => SaveToFile(settings, SettingsFilePath);
+    public static void Save(ShellSettings settings) => SaveToFile(settings, PhaseLabPaths.ShellSettingsFile);
 
     public static void SaveToFile(ShellSettings settings, string filePath)
     {
