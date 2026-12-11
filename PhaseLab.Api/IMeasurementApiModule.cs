@@ -10,7 +10,7 @@ public interface IMeasurementApiModule
     ModuleSnapshotDto GetSnapshot();
     IReadOnlyList<AudioDeviceDto> ListDevices();
     void RefreshDevices();
-    void StartCapture(CaptureRequestDto? request);
+    Task StartCaptureAsync(CaptureRequestDto? request, CancellationToken cancellationToken = default);
     void StopCapture();
     ActionResultDto ExecuteAction(string actionId);
 }

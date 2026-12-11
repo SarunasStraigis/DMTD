@@ -58,46 +58,51 @@ public sealed class JitterApiModule : IMeasurementApiModule
 
     public void RefreshDevices() => OnUi(() => _viewModel.RefreshDevices());
 
-    public void StartCapture(CaptureRequestDto? request) => OnUi(() =>
+    public Task StartCaptureAsync(CaptureRequestDto? request, CancellationToken cancellationToken = default)
     {
-        if (request?.DeviceId is not null)
+        OnUi(() =>
         {
-            _viewModel.SelectedDevice = _viewModel.Devices
-                .FirstOrDefault(d => d.Id == request.DeviceId)
-                ?? throw new ModuleApiException($"Device '{request.DeviceId}' not found.", 404);
-        }
-
-        if (request?.SampleRate is int sampleRate)
-        {
-            if (!_viewModel.SampleRates.Contains(sampleRate))
+            if (request?.DeviceId is not null)
             {
-                throw new ModuleApiException($"Sample rate {sampleRate} is not supported.", 409);
+                _viewModel.SelectedDevice = _viewModel.Devices
+                    .FirstOrDefault(d => d.Id == request.DeviceId)
+                    ?? throw new ModuleApiException($"Device '{request.DeviceId}' not found.", 404);
             }
 
-            _viewModel.SelectedSampleRate = sampleRate;
-        }
+            if (request?.SampleRate is int sampleRate)
+            {
+                if (!_viewModel.SampleRates.Contains(sampleRate))
+                {
+                    throw new ModuleApiException($"Sample rate {sampleRate} is not supported.", 409);
+                }
 
-        if (request?.InputChannel is int inputChannel)
-        {
-            _viewModel.SelectedInputChannel = inputChannel;
-        }
+                _viewModel.SelectedSampleRate = sampleRate;
+            }
 
-        if (_viewModel.IsCapturing)
-        {
-            throw new ModuleApiException("Capture is already running.", 409);
-        }
+            if (request?.InputChannel is int inputChannel)
+            {
+                _viewModel.SelectedInputChannel = inputChannel;
+            }
 
-        if (_viewModel.SelectedDevice is null)
-        {
-            throw new ModuleApiException("No input device selected.", 409);
-        }
+            if (_viewModel.IsCapturing)
+            {
+                throw new ModuleApiException("Capture is already running.", 409);
+            }
 
-        _viewModel.StartStopCommand.Execute(null);
-        if (!_viewModel.IsCapturing)
-        {
-            throw new ModuleApiException(_viewModel.StatusText, 409);
-        }
-    });
+            if (_viewModel.SelectedDevice is null)
+            {
+                throw new ModuleApiException("No input device selected.", 409);
+            }
+
+            _viewModel.StartStopCommand.Execute(null);
+            if (!_viewModel.IsCapturing)
+            {
+                throw new ModuleApiException(_viewModel.StatusText, 409);
+            }
+        });
+
+        return Task.CompletedTask;
+    }
 
     public void StopCapture() => OnUi(() =>
     {

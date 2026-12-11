@@ -2,7 +2,7 @@ namespace JitterMeasurement.Core;
 
 public sealed class AudioRingBuffer
 {
-    private readonly float[] _buffer;
+    private float[] _buffer;
     private readonly object _lock = new();
     private int _writeIndex;
     private int _count;
@@ -15,10 +15,18 @@ public sealed class AudioRingBuffer
         }
 
         _buffer = new float[capacity];
-        Capacity = capacity;
     }
 
-    public int Capacity { get; }
+    public int Capacity
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _buffer.Length;
+            }
+        }
+    }
 
     public int Count
     {
@@ -35,11 +43,12 @@ public sealed class AudioRingBuffer
     {
         lock (_lock)
         {
+            var capacity = _buffer.Length;
             foreach (var sample in samples)
             {
                 _buffer[_writeIndex] = sample;
-                _writeIndex = (_writeIndex + 1) % Capacity;
-                if (_count < Capacity)
+                _writeIndex = (_writeIndex + 1) % capacity;
+                if (_count < capacity)
                 {
                     _count++;
                 }
@@ -56,22 +65,46 @@ public sealed class AudioRingBuffer
 
         lock (_lock)
         {
+            var capacity = _buffer.Length;
             var count = Math.Min(sampleCount, _count);
             var result = new float[count];
-            var start = (_writeIndex - count + Capacity) % Capacity;
+            var start = (_writeIndex - count + capacity) % capacity;
 
-            if (start + count <= Capacity)
+            if (start + count <= capacity)
             {
                 Array.Copy(_buffer, start, result, 0, count);
             }
             else
             {
-                var firstPart = Capacity - start;
+                var firstPart = capacity - start;
                 Array.Copy(_buffer, start, result, 0, firstPart);
                 Array.Copy(_buffer, 0, result, firstPart, count - firstPart);
             }
 
             return result;
+        }
+    }
+
+    public void Resize(int newCapacity)
+    {
+        if (newCapacity <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(newCapacity));
+        }
+
+        lock (_lock)
+        {
+            if (newCapacity == _buffer.Length)
+            {
+                _writeIndex = 0;
+                _count = 0;
+                Array.Clear(_buffer);
+                return;
+            }
+
+            _buffer = new float[newCapacity];
+            _writeIndex = 0;
+            _count = 0;
         }
     }
 

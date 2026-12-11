@@ -12,24 +12,37 @@ public sealed class ShellSettings
 
 public static class ShellSettingsStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true
+    };
 
     private static string SettingsDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PhaseLab");
 
     private static string SettingsFilePath => Path.Combine(SettingsDirectory, "settings.json");
 
-    public static ShellSettings Load()
+    public static ShellSettings Load() => LoadFromFile(SettingsFilePath);
+
+    public static ShellSettings LoadFromFile(string filePath)
     {
         try
         {
-            if (!File.Exists(SettingsFilePath))
+            if (!File.Exists(filePath))
             {
                 return new ShellSettings();
             }
 
-            var json = File.ReadAllText(SettingsFilePath);
-            return JsonSerializer.Deserialize<ShellSettings>(json, JsonOptions) ?? new ShellSettings();
+            var json = File.ReadAllText(filePath);
+            var settings = JsonSerializer.Deserialize<ShellSettings>(json, JsonOptions) ?? new ShellSettings();
+            if (settings.ApiPort is < 1 or > 65535)
+            {
+                settings.ApiPort = 8787;
+            }
+
+            return settings;
         }
         catch
         {
@@ -37,10 +50,17 @@ public static class ShellSettingsStore
         }
     }
 
-    public static void Save(ShellSettings settings)
+    public static void Save(ShellSettings settings) => SaveToFile(settings, SettingsFilePath);
+
+    public static void SaveToFile(ShellSettings settings, string filePath)
     {
-        Directory.CreateDirectory(SettingsDirectory);
+        var directory = Path.GetDirectoryName(filePath);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
         var json = JsonSerializer.Serialize(settings, JsonOptions);
-        File.WriteAllText(SettingsFilePath, json);
+        File.WriteAllText(filePath, json);
     }
 }

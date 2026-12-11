@@ -10,15 +10,28 @@ public partial class MainWindow : Window
 {
     private readonly IReadOnlyList<IMeasurementModule> _modules;
     private readonly ShellSettings _settings;
+    private readonly string? _apiStartupError;
     private IMeasurementModule? _activeModule;
 
-    public MainWindow(IReadOnlyList<IMeasurementModule> modules, ShellSettings settings)
+    public MainWindow(
+        IReadOnlyList<IMeasurementModule> modules,
+        ShellSettings settings,
+        string? apiStartupError = null)
     {
         InitializeComponent();
         VersionTextBlock.Text = $"v{AppVersion.Current}";
 
         _modules = modules;
         _settings = settings;
+        _apiStartupError = apiStartupError;
+        if (!string.IsNullOrWhiteSpace(_apiStartupError))
+        {
+            ApiStatusWarningText.Text = $"⚠ API unavailable (port {_settings.ApiPort})";
+            ApiStatusWarningText.ToolTip =
+                $"Could not start REST API on 127.0.0.1:{_settings.ApiPort} (another instance or process may be using the port).\n\n{_apiStartupError}";
+            ApiStatusWarningText.Visibility = Visibility.Visible;
+        }
+
         ModeComboBox.ItemsSource = _modules;
         ModeComboBox.DisplayMemberPath = nameof(IMeasurementModule.DisplayName);
 
@@ -70,11 +83,35 @@ public partial class MainWindow : Window
             return;
         }
 
-        var url = $"http://127.0.0.1:{_settings.ApiPort}/docs";
-        Process.Start(new ProcessStartInfo
+        if (!string.IsNullOrWhiteSpace(_apiStartupError))
         {
-            FileName = url,
-            UseShellExecute = true
-        });
+            MessageBox.Show(
+                $"The REST API could not start on http://127.0.0.1:{_settings.ApiPort}.\n" +
+                "Another PhaseLab window or process may already be using this port.\n\n" +
+                $"Details: {_apiStartupError}\n\n" +
+                "Close the other process or change apiPort in %AppData%\\PhaseLab\\settings.json and restart PhaseLab.",
+                "API Unavailable",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
+        var url = $"http://127.0.0.1:{_settings.ApiPort}/docs";
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = url,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                $"Could not open {url}: {ex.Message}",
+                "API Docs",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
     }
 }

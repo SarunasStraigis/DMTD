@@ -25,9 +25,9 @@ public partial class App : Application
         ];
 
         var settings = ShellSettingsStore.Load();
-        await StartApiHostAsync(settings);
+        var apiStartupError = await StartApiHostAsync(settings);
 
-        MainWindow = new MainWindow(_modules, settings);
+        MainWindow = new MainWindow(_modules, settings, apiStartupError);
         MainWindow.Show();
 
         _ = Dispatcher.InvokeAsync(CheckForUpdatesDeferred, DispatcherPriority.ApplicationIdle);
@@ -54,11 +54,11 @@ public partial class App : Application
         ThemeService.Shutdown();
     }
 
-    private async Task StartApiHostAsync(ShellSettings settings)
+    private async Task<string?> StartApiHostAsync(ShellSettings settings)
     {
         if (!settings.ApiEnabled)
         {
-            return;
+            return null;
         }
 
         var apiModules = _modules
@@ -68,11 +68,21 @@ public partial class App : Application
 
         if (apiModules.Count == 0)
         {
-            return;
+            return null;
         }
 
         var registry = new ModuleApiRegistry(apiModules);
-        _apiHost = new PhaseLabApiHost();
-        await _apiHost.StartAsync(registry, new PhaseLabApiOptions { Port = settings.ApiPort });
+        var host = new PhaseLabApiHost();
+        try
+        {
+            await host.StartAsync(registry, new PhaseLabApiOptions { Port = settings.ApiPort });
+            _apiHost = host;
+            return null;
+        }
+        catch (Exception ex)
+        {
+            await host.DisposeAsync();
+            return ex.Message;
+        }
     }
 }

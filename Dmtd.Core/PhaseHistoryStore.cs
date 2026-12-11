@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using Microsoft.Data.Sqlite;
 
 namespace Dmtd.Core;
@@ -16,7 +17,12 @@ public sealed class PhaseHistoryStore : IDisposable
     public PhaseHistoryStore(string dbPath)
     {
         _dbPath = dbPath;
-        Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
+        var directory = Path.GetDirectoryName(dbPath);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
         _connection = OpenConnection(dbPath);
         InitializeSchema(_connection);
 
@@ -120,7 +126,8 @@ public sealed class PhaseHistoryStore : IDisposable
         writer.WriteLine("ts,phase_rad,phase_ps,beat_freq");
         foreach (var row in rows)
         {
-            writer.WriteLine($"{row.Timestamp},{row.PhaseRad},{row.PhasePs},{row.BeatFreq}");
+            writer.WriteLine(FormattableString.Invariant(
+                $"{row.Timestamp},{row.PhaseRad},{row.PhasePs},{row.BeatFreq}"));
         }
 
         return writer.ToString();
@@ -166,7 +173,8 @@ public sealed class PhaseHistoryStore : IDisposable
                 writer.WriteLine("ts,phase_rad,phase_ps,beat_freq");
                 while (reader.Read())
                 {
-                    writer.WriteLine($"{reader.GetString(0)},{reader.GetDouble(1)},{reader.GetDouble(2)},{reader.GetDouble(3)}");
+                    writer.WriteLine(FormattableString.Invariant(
+                        $"{reader.GetString(0)},{reader.GetDouble(1)},{reader.GetDouble(2)},{reader.GetDouble(3)}"));
                 }
             }
         }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Dmtd.Core;
 using Microsoft.Data.Sqlite;
 using Xunit;
@@ -32,7 +33,7 @@ public sealed class PhaseHistoryStoreTests : IDisposable
     }
 
     [Fact]
-    public void Concurrent_enqueue_and_count_does_not_throw()
+    public async Task Concurrent_enqueue_and_count_does_not_throw()
     {
         using var store = new PhaseHistoryStore(_dbPath);
         var writers = Enumerable.Range(0, 4).Select(i => Task.Run(() =>
@@ -47,7 +48,7 @@ public sealed class PhaseHistoryStoreTests : IDisposable
             }
         })).ToArray();
 
-        Task.WaitAll(writers);
+        await Task.WhenAll(writers);
         store.WaitForPendingWrites(TimeSpan.FromSeconds(5));
 
         Assert.True(store.Count() >= 200);
@@ -64,7 +65,7 @@ public sealed class PhaseHistoryStoreTests : IDisposable
         }
 
         SqliteConnection.ClearAllPools();
-        var repaired = PhaseHistoryStore.Repair(_dbPath);
+        using var repaired = PhaseHistoryStore.Repair(_dbPath);
         _cleanupPaths.Add(repaired.DatabasePath);
         foreach (var path in Directory.GetFiles(Path.GetDirectoryName(_dbPath)!, Path.GetFileName(_dbPath) + ".*"))
         {
@@ -75,6 +76,45 @@ public sealed class PhaseHistoryStoreTests : IDisposable
         Assert.Equal(0, repaired.Count());
         Assert.True(repaired.CheckIntegrity());
         Assert.True(File.Exists(_dbPath));
+    }
+
+    [Fact]
+    public void ExportCsv_and_repair_backup_use_invariant_culture_under_comma_decimal_locale()
+    {
+        var originalCulture = Thread.CurrentThread.CurrentCulture;
+        try
+        {
+            Thread.CurrentThread.CurrentCulture = new CultureInfo("lt-LT");
+
+            string exported;
+            using (var store = new PhaseHistoryStore(_dbPath))
+            {
+                store.Enqueue("2026-06-01T10:00:00.0000000+00:00", 0.125, 123.45, 1000.5);
+                store.WaitForPendingWrites(TimeSpan.FromSeconds(5));
+                exported = store.ExportCsv();
+            }
+
+            var exportLines = exported.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+            Assert.Equal(2, exportLines.Length);
+            Assert.Equal("2026-06-01T10:00:00.0000000+00:00,0.125,123.45,1000.5", exportLines[1]);
+
+            SqliteConnection.ClearAllPools();
+            using var repaired = PhaseHistoryStore.Repair(_dbPath);
+            var backupFiles = Directory.GetFiles(Path.GetDirectoryName(_dbPath)!, Path.GetFileName(_dbPath) + ".*");
+            foreach (var path in backupFiles)
+            {
+                _cleanupPaths.Add(path);
+            }
+
+            var backupCsvPath = Assert.Single(backupFiles, p => p.EndsWith(".csv", StringComparison.OrdinalIgnoreCase));
+            var backupLines = File.ReadAllLines(backupCsvPath);
+            Assert.Equal(2, backupLines.Length);
+            Assert.Equal("2026-06-01T10:00:00.0000000+00:00,0.125,123.45,1000.5", backupLines[1]);
+        }
+        finally
+        {
+            Thread.CurrentThread.CurrentCulture = originalCulture;
+        }
     }
 
     public void Dispose()

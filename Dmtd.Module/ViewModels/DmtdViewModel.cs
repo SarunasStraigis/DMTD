@@ -61,6 +61,9 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
     private int _deviceMixSampleRateHz;
     private int? _actualCaptureSampleRateHz;
     private bool _captureStartInProgress;
+    private CancellationTokenSource? _captureStartCts;
+    private Task? _captureStartTask;
+    private int _captureStartGeneration;
     private int _logExportRefreshSerial;
 
     public DmtdViewModel()
@@ -102,7 +105,7 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
         StartStopCommand = new RelayCommand(ToggleCapture);
         SetZeroCommand = new RelayCommand(SetZero);
         ClearZeroCommand = new RelayCommand(ClearZero);
-        ApplyConfigCommand = new RelayCommand(ApplyConfig);
+        ApplyConfigCommand = new RelayCommand(() => _ = ApplyConfigAsync());
         ResetPhaseCommand = new RelayCommand(ResetPhaseSession);
         DownloadLogCommand = new RelayCommand(DownloadLogCsv, () => CanDownloadLog);
         RepairHistoryCommand = new RelayCommand(RepairHistoryDatabase);
@@ -344,6 +347,8 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
     }
 
     public bool ShowFreqSource => _settings.FreqEstimator == FreqEstimator.FftPeak;
+
+    public bool IsCaptureStartInProgress => _captureStartInProgress;
 
     public bool IsCapturing
     {
@@ -627,7 +632,7 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
 
     public void Deactivate()
     {
-        if (IsCapturing)
+        if (IsCapturing || _captureStartInProgress)
         {
             StopCapture();
         }
@@ -691,81 +696,105 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
 
     private void ToggleCapture()
     {
-        if (IsCapturing)
+        if (IsCapturing || _captureStartInProgress)
         {
             StopCapture();
         }
         else
         {
-            StartCapture();
+            _ = StartCaptureAsync();
         }
     }
 
-    private void StartCapture()
+    public Task StartCaptureAsync(CancellationToken cancellationToken = default)
     {
-        if (_captureStartInProgress)
+        if (IsCapturing || _captureStartInProgress)
         {
-            return;
+            return _captureStartTask ?? Task.CompletedTask;
         }
 
+        var task = StartCaptureCoreAsync(cancellationToken);
+        _captureStartTask = task;
+        return task;
+    }
+
+    private async Task StartCaptureCoreAsync(CancellationToken cancellationToken)
+    {
+        var generation = ++_captureStartGeneration;
+        var startCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _captureStartCts = startCts;
         _captureStartInProgress = true;
         StatusText = "Starting capture...";
 
-        PhaseHistoryStore? history = null;
         try
         {
+            PhaseHistoryStore? history = null;
             if (_settings.EnableHistoryLogging)
             {
                 EnsureHistoryStore();
                 history = _history;
             }
+
+            var retentionDays = _settings.HistoryRetentionDays;
+            if (history is not null)
+            {
+                await Task.Run(() => history.PruneOldRows(retentionDays), startCts.Token);
+            }
+
+            if (startCts.IsCancellationRequested || generation != _captureStartGeneration)
+            {
+                return;
+            }
+
+            var result = _capture.Start(_settings, history);
+            _actualCaptureSampleRateHz = result.ActualSampleRateHz;
+            IsCapturing = true;
+            BeginLogSession();
+            StatusText = SampleRateMismatchText.BuildCaptureStatus(true, result);
+            OnPropertyChanged(nameof(SelectedSampleRate));
+            OnPropertyChanged(nameof(BlockSizeDisplay));
+            NotifySampleRateWarningProperties();
+            if (result.HasMismatch)
+            {
+                PersistSettings();
+            }
+
+            StartMetricsTimer();
+            UpdateMetricDisplay();
+            RequestRefreshLogExportRowCount();
+        }
+        catch (OperationCanceledException)
+        {
+            if (generation == _captureStartGeneration && StatusText == "Starting capture...")
+            {
+                StatusText = string.Empty;
+            }
         }
         catch (Exception ex)
         {
-            _captureStartInProgress = false;
-            StatusText = ex.Message;
-            return;
-        }
-
-        var retentionDays = _settings.HistoryRetentionDays;
-        Task.Run(() => history?.PruneOldRows(retentionDays))
-            .ContinueWith(_ =>
+            if (generation == _captureStartGeneration)
             {
-                Application.Current?.Dispatcher.BeginInvoke(() =>
-                {
-                    try
-                    {
-                        var result = _capture.Start(_settings, history);
-                        _actualCaptureSampleRateHz = result.ActualSampleRateHz;
-                        IsCapturing = true;
-                        BeginLogSession();
-                        StatusText = SampleRateMismatchText.BuildCaptureStatus(true, result);
-                        OnPropertyChanged(nameof(SelectedSampleRate));
-                        OnPropertyChanged(nameof(BlockSizeDisplay));
-                        NotifySampleRateWarningProperties();
-                        if (result.HasMismatch)
-                        {
-                            PersistSettings();
-                        }
+                StatusText = ex.Message;
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(_captureStartCts, startCts))
+            {
+                _captureStartCts = null;
+                _captureStartInProgress = false;
+                _captureStartTask = null;
+            }
 
-                        StartMetricsTimer();
-                        UpdateMetricDisplay();
-                        RequestRefreshLogExportRowCount();
-                    }
-                    catch (Exception ex)
-                    {
-                        StatusText = ex.Message;
-                    }
-                    finally
-                    {
-                        _captureStartInProgress = false;
-                    }
-                }, DispatcherPriority.Normal);
-            }, TaskScheduler.Default);
+            startCts.Dispose();
+        }
     }
 
     private void StopCapture()
     {
+        _captureStartGeneration++;
+        _captureStartCts?.Cancel();
+        var wasCapturing = IsCapturing;
         _capture.Stop();
         IsCapturing = false;
         _actualCaptureSampleRateHz = null;
@@ -773,8 +802,11 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
         StatusText = string.Empty;
         NotifySampleRateWarningProperties();
         UpdateMetricDisplay();
-        RequestRefreshLogExportRowCount();
-        PersistSettings();
+        if (wasCapturing)
+        {
+            RequestRefreshLogExportRowCount();
+            PersistSettings();
+        }
     }
 
     private void BeginLogSession()
@@ -876,14 +908,27 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(PhaseZeroDisplay));
     }
 
-    private void ApplyConfig()
+    private async Task ApplyConfigAsync()
     {
         PersistSettings();
 
-        if (IsCapturing)
+        if (IsCapturing || _captureStartInProgress)
         {
+            var pendingStart = _captureStartTask;
             StopCapture();
-            StartCapture();
+            if (pendingStart is not null)
+            {
+                try
+                {
+                    await pendingStart;
+                }
+                catch
+                {
+                    // Previous start cancelled.
+                }
+            }
+
+            await StartCaptureAsync();
             if (IsCapturing)
             {
                 StatusText = "Configuration applied; capture restarted.";

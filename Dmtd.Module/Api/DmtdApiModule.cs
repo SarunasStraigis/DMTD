@@ -66,7 +66,7 @@ public sealed class DmtdApiModule : IMeasurementApiModule
 
     public void RefreshDevices() => OnUi(() => _viewModel.RefreshInputDevicesCommand.Execute(null));
 
-    public void StartCapture(CaptureRequestDto? request) => OnUi(() =>
+    public Task StartCaptureAsync(CaptureRequestDto? request, CancellationToken cancellationToken = default) => OnUiAsync(async () =>
     {
         if (request?.DeviceId is not null)
         {
@@ -85,7 +85,7 @@ public sealed class DmtdApiModule : IMeasurementApiModule
             _viewModel.SelectedSampleRate = sampleRate;
         }
 
-        if (_viewModel.IsCapturing)
+        if (_viewModel.IsCapturing || _viewModel.IsCaptureStartInProgress)
         {
             throw new ModuleApiException("Capture is already running.", 409);
         }
@@ -95,10 +95,13 @@ public sealed class DmtdApiModule : IMeasurementApiModule
             throw new ModuleApiException("No input device selected.", 409);
         }
 
-        _viewModel.StartStopCommand.Execute(null);
+        await _viewModel.StartCaptureAsync(cancellationToken);
         if (!_viewModel.IsCapturing)
         {
-            throw new ModuleApiException(_viewModel.StatusText, 409);
+            var detail = string.IsNullOrWhiteSpace(_viewModel.StatusText)
+                ? "Capture failed to start."
+                : _viewModel.StatusText;
+            throw new ModuleApiException(detail, 409);
         }
     });
 
@@ -182,4 +185,14 @@ public sealed class DmtdApiModule : IMeasurementApiModule
         action();
         return true;
     });
+
+    private static Task OnUiAsync(Func<Task> action)
+    {
+        var dispatcher = Application.Current?.Dispatcher
+            ?? throw new ModuleApiException("UI thread is not available.", 503);
+
+        return dispatcher.CheckAccess()
+            ? action()
+            : dispatcher.InvokeAsync(action, DispatcherPriority.Send).Task.Unwrap();
+    }
 }

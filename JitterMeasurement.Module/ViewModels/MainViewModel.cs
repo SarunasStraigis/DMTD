@@ -14,6 +14,9 @@ namespace JitterMeasurement.Module.ViewModels;
 
 public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 {
+    private const int MinRingCapacity = 8192;
+    private const int MaxRingCapacity = 12_000_000;
+
     private readonly AudioCaptureService _capture = new();
     private readonly AudioRingBuffer _ringBuffer;
     private readonly DispatcherTimer _uiTimer;
@@ -42,8 +45,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _savedSettings = SettingsStore.Load();
         CopyMeasurementSettings(_savedSettings.Measurement, _settings);
 
-        var ringCapacity = (int)(_settings.SampleRate * (_settings.TimeWindowMs / 1000.0) * 2);
-        _ringBuffer = new AudioRingBuffer(Math.Max(ringCapacity, 8192));
+        _ringBuffer = new AudioRingBuffer(ComputeRingCapacity(_settings.SampleRate, _settings.TimeWindowMs));
 
         Devices = _devices;
         foreach (var device in AudioCaptureService.GetInputDevices())
@@ -414,7 +416,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
         try
         {
-            _ringBuffer.Clear();
+            RebuildRingBuffer(SelectedSampleRate);
             _latestSnapshot = null;
             CaptureSessionStarted?.Invoke();
             UpdateMetricDisplay();
@@ -425,7 +427,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             {
                 _settings.SampleRate = result.ActualSampleRateHz;
                 OnPropertyChanged(nameof(SelectedSampleRate));
-                RebuildRingBuffer();
+                RebuildRingBuffer(result.ActualSampleRateHz);
             }
 
             _actualCaptureSampleRateHz = result.ActualSampleRateHz;
@@ -453,7 +455,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private void CalibrateNow()
     {
         var sampleRate = AnalysisSampleRate;
-        var sampleCount = (int)(sampleRate * (_settings.TimeWindowMs / 1000.0));
+        var sampleCount = ComputeWindowSampleCount(sampleRate);
         var samples = _ringBuffer.CopyLatest(sampleCount);
         if (samples.Length < 64)
         {
@@ -485,7 +487,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private void RefreshAnalysis()
     {
         var sampleRate = AnalysisSampleRate;
-        var sampleCount = (int)(sampleRate * (_settings.TimeWindowMs / 1000.0));
+        var sampleCount = ComputeWindowSampleCount(sampleRate);
         var samples = _ringBuffer.CopyLatest(sampleCount);
         if (samples.Length < 64)
         {
@@ -562,9 +564,32 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             $"Kpd: {calibration.KpdVPerRad:F4} V/rad";
     }
 
-    private void RebuildRingBuffer()
+    private void RebuildRingBuffer(int? sampleRate = null)
     {
-        _ringBuffer.Clear();
+        var capacity = ComputeRingCapacity(sampleRate ?? AnalysisSampleRate, _settings.TimeWindowMs);
+        _ringBuffer.Resize(capacity);
+    }
+
+    private int ComputeWindowSampleCount(int sampleRate)
+    {
+        var windowMs = double.IsFinite(_settings.TimeWindowMs) && _settings.TimeWindowMs > 0
+            ? _settings.TimeWindowMs
+            : 100.0;
+        var desired = Math.Round(Math.Max(1, sampleRate) * (windowMs / 1000.0));
+        return (int)Math.Clamp(desired, 64, MaxRingCapacity);
+    }
+
+    private static int ComputeRingCapacity(int sampleRate, double timeWindowMs)
+    {
+        var rate = Math.Max(1, sampleRate);
+        var windowMs = double.IsFinite(timeWindowMs) && timeWindowMs > 0 ? timeWindowMs : 100.0;
+        var desired = Math.Ceiling(rate * (windowMs / 1000.0) * 2.0);
+        if (desired <= MinRingCapacity)
+        {
+            return MinRingCapacity;
+        }
+
+        return desired >= MaxRingCapacity ? MaxRingCapacity : (int)desired;
     }
 
     private int AnalysisSampleRate => IsCapturing ? _capture.SampleRate : _settings.SampleRate;

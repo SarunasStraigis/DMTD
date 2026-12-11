@@ -9,7 +9,9 @@ public static class DmtdSettingsStore
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
-        Converters = { new JsonStringEnumConverter() }
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
 
     public static DmtdSettings Load()
@@ -21,7 +23,24 @@ public static class DmtdSettingsStore
                 return TryMigrateFromRepoConfig() ?? new DmtdSettings();
             }
 
-            var json = File.ReadAllText(AppDataPaths.DmtdSettingsFile);
+            return LoadFromFile(AppDataPaths.DmtdSettingsFile);
+        }
+        catch
+        {
+            return new DmtdSettings();
+        }
+    }
+
+    public static DmtdSettings LoadFromFile(string filePath)
+    {
+        try
+        {
+            if (!File.Exists(filePath))
+            {
+                return new DmtdSettings();
+            }
+
+            var json = File.ReadAllText(filePath);
             var settings = JsonSerializer.Deserialize<DmtdSettings>(json, JsonOptions) ?? new DmtdSettings();
             NormalizeBlockSettings(settings, json);
             return settings;
@@ -32,11 +51,18 @@ public static class DmtdSettingsStore
         }
     }
 
-    public static void Save(DmtdSettings settings)
+    public static void Save(DmtdSettings settings) => SaveToFile(settings, AppDataPaths.DmtdSettingsFile);
+
+    public static void SaveToFile(DmtdSettings settings, string filePath)
     {
-        Directory.CreateDirectory(AppDataPaths.DmtdSettingsDirectory);
+        var directory = Path.GetDirectoryName(filePath);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
         var json = JsonSerializer.Serialize(settings, JsonOptions);
-        File.WriteAllText(AppDataPaths.DmtdSettingsFile, json);
+        File.WriteAllText(filePath, json);
     }
 
     private static DmtdSettings? TryMigrateFromRepoConfig()

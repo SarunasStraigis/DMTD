@@ -27,9 +27,18 @@
                     <ComboBox x:Name="ModeComboBox" Style="{StaticResource ModeToolbarComboBox}"
                               SelectionChanged="ModeComboBox_SelectionChanged"/>
                 </StackPanel>
-                <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <Hyperlink Click="OpenApiDocs_Click">API Docs</Hyperlink>
-                </TextBlock>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <TextBlock x:Name="ApiStatusWarningText"
+                               Visibility="Collapsed"
+                               Foreground="{DynamicResource WarningBrush}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center"
+                               Margin="0,0,12,0"/>
+                    <TextBlock VerticalAlignment="Center">
+                        <Hyperlink Click="OpenApiDocs_Click">API Docs</Hyperlink>
+                    </TextBlock>
+                </StackPanel>
             </Grid>
         </Border>
 

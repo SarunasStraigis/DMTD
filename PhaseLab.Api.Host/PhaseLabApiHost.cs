@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.OpenApi.Models;
@@ -60,8 +61,16 @@ public sealed class PhaseLabApiHost : IAsyncDisposable
             swagger.RoutePrefix = "docs";
         });
 
-        await app.StartAsync(cancellationToken);
-        _app = app;
+        try
+        {
+            await app.StartAsync(cancellationToken);
+            _app = app;
+        }
+        catch
+        {
+            await app.DisposeAsync();
+            throw;
+        }
     }
 
     public async Task StopAsync(CancellationToken cancellationToken = default)
@@ -123,12 +132,13 @@ public sealed class PhaseLabApiHost : IAsyncDisposable
             .WithName("RefreshModuleDevices")
             .WithTags("Devices");
 
-        app.MapPost("/api/modules/{moduleId}/capture/start", (
+        app.MapPost("/api/modules/{moduleId}/capture/start", async (
             string moduleId,
             IModuleApiRegistry registry,
-            [FromBody] CaptureRequestDto? request) =>
+            [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] CaptureRequestDto? request,
+            CancellationToken cancellationToken) =>
         {
-            registry.GetRequired(moduleId).StartCapture(request);
+            await registry.GetRequired(moduleId).StartCaptureAsync(request, cancellationToken);
             return Results.Ok(new ActionResultDto { Status = "started" });
         })
             .WithName("StartCapture")
