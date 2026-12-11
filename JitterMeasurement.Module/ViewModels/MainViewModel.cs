@@ -6,6 +6,8 @@ using PhaseLab.UI;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
@@ -39,6 +41,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private bool _showClipWarning;
     private int _deviceMixSampleRateHz;
     private int? _actualCaptureSampleRateHz;
+    private int _analysisInFlight;
+    private int _analysisGeneration;
 
     public MainViewModel()
     {
@@ -63,13 +67,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         CalibrateCommand = new RelayCommand(() => _ = TryCalibrateNow(), () => IsCapturing);
 
         _capture.SamplesAvailable += OnSamplesAvailable;
-        _capture.ErrorOccurred += message => StatusText = message;
+        _capture.ErrorOccurred += OnCaptureError;
 
         _uiTimer = new DispatcherTimer
         {
             Interval = TimeSpan.FromMilliseconds(33)
         };
-        _uiTimer.Tick += (_, _) => RefreshAnalysis();
+        _uiTimer.Tick += (_, _) => ScheduleAnalysis();
         RefreshDeviceMixFormat();
     }
 
@@ -416,6 +420,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
         try
         {
+            Interlocked.Increment(ref _analysisGeneration);
             RebuildRingBuffer(SelectedSampleRate);
             _latestSnapshot = null;
             CaptureSessionStarted?.Invoke();
@@ -444,6 +449,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     private void StopCapture()
     {
+        Interlocked.Increment(ref _analysisGeneration);
         _uiTimer.Stop();
         _capture.Stop();
         IsCapturing = false;
@@ -475,8 +481,20 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         StatusText = $"Calibrated Vpp={calibration.Vpp:F4} FS, Kpd={calibration.KpdVPerRad:F4} FS/rad";
 
         PersistSettings();
-        RefreshAnalysis();
+        ScheduleAnalysis();
         return true;
+    }
+
+    private void OnCaptureError(string message)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            dispatcher.BeginInvoke(() => StatusText = message, DispatcherPriority.DataBind);
+            return;
+        }
+
+        StatusText = message;
     }
 
     private void OnSamplesAvailable(float[] samples)
@@ -484,24 +502,53 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _ringBuffer.Write(samples);
     }
 
-    private void RefreshAnalysis()
+    private void ScheduleAnalysis()
     {
-        var sampleRate = AnalysisSampleRate;
-        var sampleCount = ComputeWindowSampleCount(sampleRate);
-        var samples = _ringBuffer.CopyLatest(sampleCount);
-        if (samples.Length < 64)
+        if (Interlocked.CompareExchange(ref _analysisInFlight, 1, 0) != 0)
         {
             return;
         }
 
-        var snapshot = MeasurementEngine.AnalyzeWindow(
-            samples,
-            CreateAnalysisSettings(sampleRate),
-            _storedCalibration);
+        var sampleRate = AnalysisSampleRate;
+        var sampleCount = ComputeWindowSampleCount(sampleRate);
+        var analysisSettings = CreateAnalysisSettings(sampleRate);
+        var calibration = _storedCalibration;
+        var generation = Volatile.Read(ref _analysisGeneration);
 
-        _latestSnapshot = snapshot;
-        SnapshotUpdated?.Invoke(snapshot);
-        UpdateMetricDisplay();
+        Task.Run(() =>
+        {
+            try
+            {
+                var samples = _ringBuffer.CopyLatest(sampleCount);
+                if (samples.Length < 64)
+                {
+                    return;
+                }
+
+                var snapshot = MeasurementEngine.AnalyzeWindow(samples, analysisSettings, calibration);
+                var dispatcher = Application.Current?.Dispatcher;
+                if (dispatcher is null)
+                {
+                    return;
+                }
+
+                dispatcher.BeginInvoke(() =>
+                {
+                    if (generation != Volatile.Read(ref _analysisGeneration) || !IsCapturing)
+                    {
+                        return;
+                    }
+
+                    _latestSnapshot = snapshot;
+                    SnapshotUpdated?.Invoke(snapshot);
+                    UpdateMetricDisplay();
+                }, DispatcherPriority.DataBind);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _analysisInFlight, 0);
+            }
+        });
     }
 
     private void UpdateMetricDisplay()

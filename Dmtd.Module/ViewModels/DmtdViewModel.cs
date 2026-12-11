@@ -65,6 +65,9 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
     private Task? _captureStartTask;
     private int _captureStartGeneration;
     private int _logExportRefreshSerial;
+    private bool _isLoggingTabActive;
+    private bool _csvExportInProgress;
+    private DateTime _lastLogRowCountRefreshUtc = DateTime.MinValue;
 
     public DmtdViewModel()
     {
@@ -107,7 +110,7 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
         ClearZeroCommand = new RelayCommand(ClearZero);
         ApplyConfigCommand = new RelayCommand(() => _ = ApplyConfigAsync());
         ResetPhaseCommand = new RelayCommand(ResetPhaseSession);
-        DownloadLogCommand = new RelayCommand(DownloadLogCsv, () => CanDownloadLog);
+        DownloadLogCommand = new RelayCommand(() => _ = DownloadLogCsvAsync(), () => CanDownloadLog);
         RepairHistoryCommand = new RelayCommand(RepairHistoryDatabase);
         RefreshInputDevicesCommand = new RelayCommand(RefreshInputDevices);
 
@@ -134,7 +137,7 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
                 UpdateMetricDisplay();
             }
         };
-        _capture.ErrorOccurred += msg => StatusText = msg;
+        _capture.ErrorOccurred += OnCaptureError;
 
         RefreshDeviceMixFormat();
     }
@@ -566,7 +569,7 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
 
     public string HistoryDatabasePath => AppDataPaths.DmtdHistoryFile;
 
-    public bool CanDownloadLog => _logExportRowCount > 0;
+    public bool CanDownloadLog => !_csvExportInProgress && _logExportRowCount > 0;
 
     public bool EnableHistoryLogging
     {
@@ -624,7 +627,14 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
     public ICommand RepairHistoryCommand { get; }
     public ICommand RefreshInputDevicesCommand { get; }
 
-    public void ActivateLoggingTab() => RequestRefreshLogExportRowCount();
+    public void SetLoggingTabActive(bool isActive)
+    {
+        _isLoggingTabActive = isActive;
+        if (isActive)
+        {
+            RequestRefreshLogExportRowCount();
+        }
+    }
 
     public void Activate()
     {
@@ -833,6 +843,18 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
     private void UnwireHistoryStore(PhaseHistoryStore store) =>
         store.WriteFailed -= OnHistoryWriteFailed;
 
+    private void OnCaptureError(string message)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            dispatcher.BeginInvoke(() => StatusText = message, DispatcherPriority.DataBind);
+            return;
+        }
+
+        StatusText = message;
+    }
+
     private void OnHistoryWriteFailed(string message)
     {
         var dispatcher = Application.Current?.Dispatcher;
@@ -943,7 +965,11 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
     private void ResetPhaseSession()
     {
         BeginLogSession();
-        _phasePsHistory.Clear();
+        lock (_phaseHistoryLock)
+        {
+            _phasePsHistory.Clear();
+        }
+
         ShowSlipWarning = false;
         SlipWarningText = string.Empty;
         UpdateMetricDisplay();
@@ -952,7 +978,7 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
 
     private void NoteHistoryRowLogged(LivePoint point)
     {
-        if (!_settings.EnableHistoryLogging)
+        if (!_settings.EnableHistoryLogging || !_isLoggingTabActive)
         {
             return;
         }
@@ -962,6 +988,13 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
             return;
         }
 
+        var now = DateTime.UtcNow;
+        if (now - _lastLogRowCountRefreshUtc < TimeSpan.FromSeconds(1))
+        {
+            return;
+        }
+
+        _lastLogRowCountRefreshUtc = now;
         RequestRefreshLogExportRowCount();
     }
 
@@ -993,6 +1026,10 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
                 var count = store.Count(query);
                 var status = string.IsNullOrEmpty(store.LastError) ? string.Empty : store.LastError!;
                 ApplyLogExportRowCount(count, status, serial);
+            }
+            catch (ObjectDisposedException)
+            {
+                // Store was replaced or closed during repair/shutdown.
             }
             catch (Exception ex)
             {
@@ -1067,59 +1104,89 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
         return new HistoryQuery(since, until);
     }
 
-    private void DownloadLogCsv()
+    private async Task DownloadLogCsvAsync()
     {
+        if (_csvExportInProgress)
+        {
+            return;
+        }
+
         if (SelectedLogExportScope?.Value == PhaseLogExportScope.Session && _logSessionSince is null)
         {
             StatusText = "Start capture to begin a log session.";
             return;
         }
 
-        PhaseHistoryStore? disposableStore = null;
+        var dialog = new SaveFileDialog
+        {
+            Filter = "CSV files (*.csv)|*.csv|All files (*.*)|*.*",
+            DefaultExt = "csv",
+            FileName = $"dmtd-phase-{DateTime.Now:yyyyMMdd-HHmmss}.csv"
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        var targetPath = dialog.FileName;
+        var query = BuildLogExportQuery(
+            SelectedLogExportScope?.Value,
+            _logSessionSince,
+            HistoryRetentionDays,
+            LogExportFromDate,
+            LogExportToDate);
+        var historyRef = _history;
+        var historyPath = AppDataPaths.DmtdHistoryFile;
+
+        _csvExportInProgress = true;
+        OnPropertyChanged(nameof(CanDownloadLog));
+        CommandManager.InvalidateRequerySuggested();
+        StatusText = "Exporting CSV...";
+
         try
         {
-            var store = _history ?? (disposableStore = new PhaseHistoryStore(AppDataPaths.DmtdHistoryFile));
-            store.WaitForPendingWrites(TimeSpan.FromSeconds(5));
-            if (!store.CheckIntegrity())
+            var (ok, rowCount, error) = await Task.Run(() =>
             {
-                StatusText = $"CSV export failed: log database integrity check failed ({store.LastError}).";
+                PhaseHistoryStore? disposableStore = null;
+                try
+                {
+                    var store = historyRef ?? (disposableStore = new PhaseHistoryStore(historyPath));
+                    store.WaitForPendingWrites(TimeSpan.FromSeconds(5));
+                    if (!store.CheckIntegrity())
+                    {
+                        return (false, 0, $"CSV export failed: log database integrity check failed ({store.LastError}).");
+                    }
+
+                    var count = store.ExportCsvToFile(query, targetPath);
+                    return (true, count, (string?)null);
+                }
+                catch (Exception ex)
+                {
+                    return (false, 0, $"CSV export failed: {ex.Message}");
+                }
+                finally
+                {
+                    disposableStore?.Dispose();
+                }
+            });
+
+            if (!ok)
+            {
+                StatusText = error ?? "CSV export failed.";
                 return;
             }
 
-            var query = BuildLogExportQuery(
-                SelectedLogExportScope?.Value,
-                _logSessionSince,
-                HistoryRetentionDays,
-                LogExportFromDate,
-                LogExportToDate);
-            var csv = store.ExportCsv(query);
-            var rowCount = csv.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length - 1;
-
-            var dialog = new SaveFileDialog
-            {
-                Filter = "CSV files (*.csv)|*.csv|All files (*.*)|*.*",
-                DefaultExt = "csv",
-                FileName = $"dmtd-phase-{DateTime.Now:yyyyMMdd-HHmmss}.csv"
-            };
-
-            if (dialog.ShowDialog() != true)
-            {
-                return;
-            }
-
-            File.WriteAllText(dialog.FileName, csv);
             StatusText = rowCount > 0
-                ? $"Exported {rowCount:N0} rows to {dialog.FileName}"
-                : $"Saved empty CSV (no rows matched) to {dialog.FileName}";
+                ? $"Exported {rowCount:N0} rows to {targetPath}"
+                : $"Saved empty CSV (no rows matched) to {targetPath}";
             RequestRefreshLogExportRowCount();
-        }
-        catch (Exception ex)
-        {
-            StatusText = $"CSV export failed: {ex.Message}";
         }
         finally
         {
-            disposableStore?.Dispose();
+            _csvExportInProgress = false;
+            OnPropertyChanged(nameof(CanDownloadLog));
+            CommandManager.InvalidateRequerySuggested();
         }
     }
 
@@ -1137,6 +1204,9 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
 
         try
         {
+            Interlocked.Increment(ref _logExportRefreshSerial);
+            _capture.SetHistoryStore(null);
+
             if (_history is not null)
             {
                 UnwireHistoryStore(_history);
@@ -1147,7 +1217,7 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
             SqliteConnection.ClearAllPools();
             _history = PhaseHistoryStore.Repair(AppDataPaths.DmtdHistoryFile);
             WireHistoryStore(_history);
-            if (IsCapturing)
+            if (IsCapturing && _settings.EnableHistoryLogging)
             {
                 _capture.SetHistoryStore(_history);
             }

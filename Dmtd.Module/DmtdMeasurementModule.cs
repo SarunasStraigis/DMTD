@@ -24,5 +24,7 @@ public sealed class DmtdMeasurementModule : IMeasurementModule
 
     public void Activate() => ViewModel.Activate();
 
-    public void Deactivate() => ViewModel.Deactivate();
+    public void Deactivate() => _viewModel?.Deactivate();
+
+    public void Dispose() => _viewModel?.Dispose();
 }

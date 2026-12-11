@@ -9,71 +9,79 @@ namespace Dmtd.Module.Services;
 public sealed class DmtdCaptureService : IDisposable
 {
     public const int SnapshotFrames = 4096;
-    private static readonly TimeSpan WorkerShutdownTimeout = TimeSpan.FromMilliseconds(500);
+    private const int MaxQueuedBlocks = 16;
+    private static readonly TimeSpan WorkerShutdownTimeout = TimeSpan.FromSeconds(3);
+    private static readonly Guid MediaSubtypeIeeeFloat = new("00000003-0000-0010-8000-00aa00389b71");
+    private static readonly Guid MediaSubtypePcm = new("00000001-0000-0010-8000-00aa00389b71");
 
     private readonly StereoRingBuffer _snapshot = new(SnapshotFrames);
-    private readonly ConcurrentQueue<(float[] Left, float[] Right)> _blockQueue = new();
-    private WasapiCapture? _capture;
-    private CancellationTokenSource? _workerCts;
-    private Task? _workerTask;
-    private TaskCompletionSource? _workerExited;
-    private volatile bool _shutdownFailed;
-    private DmtdSettings? _settings;
-    private PhaseHistoryStore? _history;
-
+    private readonly object _audioBufferLock = new();
+    private readonly object _stateLock = new();
     private readonly List<float> _blockLeft = new();
     private readonly List<float> _blockRight = new();
 
+    private MMDevice? _captureDevice;
+    private WasapiCapture? _capture;
+    private WaveFormat? _activeWaveFormat;
+    private volatile bool _capturing;
+
+    private BlockingCollection<(float[] Left, float[] Right)>? _blockQueue;
+    private CancellationTokenSource? _workerCts;
+    private Task? _workerTask;
+    private DmtdProcessor? _processor;
+    private DmtdSettings? _settings;
+    private PhaseHistoryStore? _history;
+
+    private int _blockSize = 192_000;
+    private double _refFrequency = 90_000_000;
+    private volatile bool _enableHistoryLogging;
     private double _phaseZeroOffsetRad;
     private double? _prevPhaseDiffRadRaw;
     private int _slipCount;
-    private int _lastSlipK;
-    private double _lastSlipStepRad;
     private DateTimeOffset? _lastSlipTime;
-    private DmtdProcessor? _processor;
-    private ProcessorConfig? _processorConfig;
 
     public event Action<LivePoint>? LivePointAvailable;
     public event Action<string>? ErrorOccurred;
 
-    public bool IsCapturing => _capture is not null;
+    public bool IsCapturing => _capturing;
     public int SampleRate { get; private set; } = 192_000;
 
     public StereoRingBuffer Snapshot => _snapshot;
 
-    public void SetHistoryStore(PhaseHistoryStore? history) => _history = history;
+    public void SetHistoryStore(PhaseHistoryStore? history)
+    {
+        lock (_stateLock)
+        {
+            _history = history;
+            _enableHistoryLogging = history is not null && (_settings?.EnableHistoryLogging ?? false);
+        }
+    }
 
     public CaptureStartResult Start(DmtdSettings settings, PhaseHistoryStore? history)
     {
-        if (_shutdownFailed)
-        {
-            throw new InvalidOperationException(
-                "Previous capture did not shut down cleanly. Restart PhaseLab before starting again.");
-        }
-
         StopCaptureStream();
 
         var requestedSampleRate = settings.SampleRate;
-        _settings = settings;
-        _history = history;
-        _phaseZeroOffsetRad = settings.PhaseZeroOffsetRad;
-        _prevPhaseDiffRadRaw = null;
-        _slipCount = 0;
-        _blockLeft.Clear();
-        _blockRight.Clear();
-
         var device = WasapiCaptureFormat.ResolveDevice(settings.DeviceId);
-        var mixFormat = device.AudioClient?.MixFormat
-            ?? throw new InvalidOperationException("Audio device is unavailable or has no mix format.");
-        if (mixFormat.Channels < 2)
+        var mixFormat = device.AudioClient?.MixFormat;
+        if (mixFormat is null)
         {
-            throw new InvalidOperationException(
-                $"DMTD requires a stereo (2+ channel) audio input device, but '{device.FriendlyName}' reports {mixFormat.Channels} channel.");
+            device.Dispose();
+            throw new InvalidOperationException("Audio device is unavailable or has no mix format.");
         }
 
+        if (mixFormat.Channels < 2)
+        {
+            var friendlyName = device.FriendlyName;
+            var ch = mixFormat.Channels;
+            device.Dispose();
+            throw new InvalidOperationException(
+                $"DMTD requires a stereo (2+ channel) audio input device, but '{friendlyName}' reports {ch} channel.");
+        }
+
+        _captureDevice = device;
         _capture = new WasapiCapture(device) { ShareMode = AudioClientShareMode.Shared };
-        var channelCount = mixFormat.Channels;
-        _capture.WaveFormat = WaveFormat.CreateIeeeFloatWaveFormat(requestedSampleRate, channelCount);
+        _capture.WaveFormat = WaveFormat.CreateIeeeFloatWaveFormat(requestedSampleRate, mixFormat.Channels);
         _capture.DataAvailable += OnDataAvailable;
         _capture.RecordingStopped += OnRecordingStopped;
 
@@ -98,13 +106,39 @@ public sealed class DmtdCaptureService : IDisposable
                 $"DMTD requires a stereo (2+ channel) capture stream, but the device opened with {actualChannels} channel.");
         }
 
-        SampleRate = _capture.WaveFormat.SampleRate;
+        var activeFormat = _capture.WaveFormat;
+        SampleRate = activeFormat.SampleRate;
         if (settings.SampleRate != SampleRate)
         {
             settings.SampleRate = SampleRate;
         }
 
-        InitializeProcessorForCaptureStart(settings);
+        var processor = CreateProcessor(settings);
+        var queue = new BlockingCollection<(float[] Left, float[] Right)>(MaxQueuedBlocks);
+        var cts = new CancellationTokenSource();
+
+        lock (_stateLock)
+        {
+            _settings = settings;
+            _history = history;
+            _refFrequency = settings.RefFrequency;
+            _enableHistoryLogging = history is not null && settings.EnableHistoryLogging;
+            _phaseZeroOffsetRad = settings.PhaseZeroOffsetRad;
+            _prevPhaseDiffRadRaw = null;
+            _slipCount = 0;
+            _lastSlipTime = null;
+            _processor = processor;
+        }
+
+        lock (_audioBufferLock)
+        {
+            _blockLeft.Clear();
+            _blockRight.Clear();
+            _blockSize = settings.ResolveBlockSize(SampleRate);
+            _activeWaveFormat = activeFormat;
+            _blockQueue = queue;
+            _capturing = true;
+        }
 
         if (requestedSampleRate != SampleRate)
         {
@@ -113,46 +147,25 @@ public sealed class DmtdCaptureService : IDisposable
                 "DSP is using the actual capture rate.");
         }
 
-        _workerExited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _workerCts = new CancellationTokenSource();
-        _workerTask = Task.Run(() => WorkerLoop(_workerCts.Token));
+        _workerCts = cts;
+        _workerTask = Task.Run(() => WorkerLoop(queue, processor, cts.Token));
         return new CaptureStartResult(requestedSampleRate, SampleRate);
     }
 
-    /// <summary>Apply configuration changes while capturing (e.g. after Save Configuration).</summary>
-    public void ApplySettings(DmtdSettings settings)
+    private static DmtdProcessor CreateProcessor(DmtdSettings settings)
     {
-        _settings = settings;
-        InitializeProcessor(settings, preserveLiveUnwrap: _processor is not null);
-    }
-
-    private void InitializeProcessorForCaptureStart(DmtdSettings settings) =>
-        InitializeProcessor(settings, preserveLiveUnwrap: false);
-
-    private void InitializeProcessor(DmtdSettings settings, bool preserveLiveUnwrap)
-    {
-        DspUnwrapState? liveUnwrap = null;
-        if (preserveLiveUnwrap && _processor is not null && _settings is not null)
+        var processor = new DmtdProcessor(settings);
+        if (settings.SavedUnwrapState?.Matches(settings) == true)
         {
-            liveUnwrap = _processor.ExportUnwrapState(_settings);
-        }
-
-        _processor = new DmtdProcessor(settings);
-        if (liveUnwrap?.Matches(settings) == true)
-        {
-            _processor.RestorePhaseUnwrap(liveUnwrap);
-        }
-        else if (settings.SavedUnwrapState?.Matches(settings) == true)
-        {
-            _processor.RestorePhaseUnwrap(settings.SavedUnwrapState);
+            processor.RestorePhaseUnwrap(settings.SavedUnwrapState);
         }
         else
         {
-            _processor.Reset();
+            processor.Reset();
         }
 
-        _processor.ResetFrequencyTracking();
-        _processorConfig = ProcessorConfig.From(settings);
+        processor.ResetFrequencyTracking();
+        return processor;
     }
 
     public void Stop()
@@ -163,51 +176,76 @@ public sealed class DmtdCaptureService : IDisposable
 
     public void CaptureUnwrapState()
     {
-        if (_processor is null || _settings is null)
+        lock (_stateLock)
         {
-            return;
-        }
+            if (_processor is null || _settings is null)
+            {
+                return;
+            }
 
-        _settings.SavedUnwrapState = _processor.ExportUnwrapState(_settings);
+            _settings.SavedUnwrapState = _processor.ExportUnwrapState(_settings);
+        }
     }
 
     private void StopCaptureStream()
     {
         StopAudioCapture();
-        DrainBlockQueue();
         StopWorker();
-        _blockLeft.Clear();
-        _blockRight.Clear();
+        lock (_audioBufferLock)
+        {
+            _blockLeft.Clear();
+            _blockRight.Clear();
+        }
     }
 
     private void StopAudioCapture()
     {
-        if (_capture is null)
+        lock (_audioBufferLock)
         {
-            return;
+            _capturing = false;
+            _activeWaveFormat = null;
         }
 
-        _capture.DataAvailable -= OnDataAvailable;
-        _capture.RecordingStopped -= OnRecordingStopped;
-        _capture.StopRecording();
-        _capture.Dispose();
-        _capture = null;
+        if (_capture is not null)
+        {
+            _capture.DataAvailable -= OnDataAvailable;
+            _capture.RecordingStopped -= OnRecordingStopped;
+            _capture.StopRecording();
+            _capture.Dispose();
+            _capture = null;
+        }
+
+        _captureDevice?.Dispose();
+        _captureDevice = null;
     }
 
     private void StopWorker()
     {
+        BlockingCollection<(float[] Left, float[] Right)>? queue;
+        lock (_audioBufferLock)
+        {
+            queue = _blockQueue;
+            _blockQueue = null;
+        }
+
+        try
+        {
+            queue?.CompleteAdding();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already disposed.
+        }
+
         _workerCts?.Cancel();
 
         var worker = _workerTask;
-        var exited = _workerExited;
-        if (worker is not null && exited is not null)
+        var exited = true;
+        if (worker is not null)
         {
             try
             {
-                if (!exited.Task.Wait(WorkerShutdownTimeout))
-                {
-                    _shutdownFailed = true;
-                }
+                exited = worker.Wait(WorkerShutdownTimeout);
             }
             catch (AggregateException)
             {
@@ -215,70 +253,75 @@ public sealed class DmtdCaptureService : IDisposable
             }
         }
 
+        if (exited)
+        {
+            queue?.Dispose();
+        }
+
         _workerCts?.Dispose();
         _workerCts = null;
         _workerTask = null;
-        _workerExited = null;
-    }
-
-    private void DrainBlockQueue()
-    {
-        while (_blockQueue.TryDequeue(out _))
-        {
-        }
     }
 
     private void CleanupFailedStart()
     {
-        if (_capture is not null)
+        StopAudioCapture();
+        lock (_stateLock)
         {
-            _capture.DataAvailable -= OnDataAvailable;
-            _capture.RecordingStopped -= OnRecordingStopped;
-            _capture.Dispose();
-            _capture = null;
+            _processor = null;
         }
 
-        _processor = null;
-        _processorConfig = null;
-        DrainBlockQueue();
-        _blockLeft.Clear();
-        _blockRight.Clear();
+        lock (_audioBufferLock)
+        {
+            _blockLeft.Clear();
+            _blockRight.Clear();
+        }
     }
 
     public void SetPhaseZeroOffset(double offsetRad, double offsetPs)
     {
-        _phaseZeroOffsetRad = offsetRad;
-        if (_settings is not null)
+        lock (_stateLock)
         {
-            _settings.PhaseZeroOffsetRad = offsetRad;
-            _settings.PhaseZeroOffsetPs = offsetPs;
+            _phaseZeroOffsetRad = offsetRad;
+            if (_settings is not null)
+            {
+                _settings.PhaseZeroOffsetRad = offsetRad;
+                _settings.PhaseZeroOffsetPs = offsetPs;
+                if (_processor is not null)
+                {
+                    _settings.SavedUnwrapState = _processor.ExportUnwrapState(_settings);
+                }
+            }
         }
-
-        CaptureUnwrapState();
     }
 
     public (double Rad, double Ps)? GetLatestRawPhase()
     {
-        return _prevPhaseDiffRadRaw is null || _settings is null
-            ? null
-            : (_prevPhaseDiffRadRaw.Value, _prevPhaseDiffRadRaw.Value * PhaseMath.PsPerRad(_settings.RefFrequency));
+        lock (_stateLock)
+        {
+            return _prevPhaseDiffRadRaw is null || _refFrequency <= 0
+                ? null
+                : (_prevPhaseDiffRadRaw.Value, _prevPhaseDiffRadRaw.Value * PhaseMath.PsPerRad(_refFrequency));
+        }
     }
 
-    private void WorkerLoop(CancellationToken token)
+    private void WorkerLoop(
+        BlockingCollection<(float[] Left, float[] Right)> queue,
+        DmtdProcessor processor,
+        CancellationToken token)
     {
         try
         {
-            while (!token.IsCancellationRequested)
+            foreach (var block in queue.GetConsumingEnumerable(token))
             {
-                if (!_blockQueue.TryDequeue(out var block))
+                if (token.IsCancellationRequested)
                 {
-                    Thread.Sleep(1);
-                    continue;
+                    break;
                 }
 
                 try
                 {
-                    ProcessBlock(block.Left, block.Right);
+                    ProcessBlock(processor, block.Left, block.Right);
                 }
                 catch (Exception ex)
                 {
@@ -286,51 +329,59 @@ public sealed class DmtdCaptureService : IDisposable
                 }
             }
         }
-        finally
+        catch (OperationCanceledException)
         {
-            _workerExited?.TrySetResult();
+            // Expected on stop.
         }
     }
 
-    private void ProcessBlock(float[] left, float[] right)
+    private void ProcessBlock(DmtdProcessor processor, float[] left, float[] right)
     {
-        if (_processor is null || _settings is null)
-        {
-            return;
-        }
-
-        var result = _processor.ProcessBlock(left, right);
-
-        var combinedRad = result.PhaseDiffRad + _phaseZeroOffsetRad;
-        var phaseRad = PhaseMath.WrapPrincipal(combinedRad);
-        var phasePs = phaseRad * PhaseMath.PsPerRad(_settings.RefFrequency);
+        var result = processor.ProcessBlock(left, right);
         var ts = DateTimeOffset.UtcNow;
 
+        double phaseRad;
+        double phasePs;
         var slipK = 0;
         var slipStepRad = 0.0;
-        if (_prevPhaseDiffRadRaw is not null)
+        int slipCount;
+        DateTimeOffset? lastSlipTime;
+        PhaseHistoryStore? history;
+        bool logToHistory;
+
+        lock (_stateLock)
         {
-            var step = result.PhaseDiffRad - _prevPhaseDiffRadRaw.Value;
-            var k = (int)Math.Round(step / (2.0 * Math.PI));
-            if (k != 0)
+            var combinedRad = result.PhaseDiffRad + _phaseZeroOffsetRad;
+            phaseRad = PhaseMath.WrapPrincipal(combinedRad);
+            phasePs = phaseRad * PhaseMath.PsPerRad(_refFrequency);
+
+            if (_prevPhaseDiffRadRaw is not null)
             {
-                var residual = step - k * 2.0 * Math.PI;
-                if (Math.Abs(residual) < 0.35)
+                var step = result.PhaseDiffRad - _prevPhaseDiffRadRaw.Value;
+                var k = (int)Math.Round(step / (2.0 * Math.PI));
+                if (k != 0)
                 {
-                    slipK = k;
-                    slipStepRad = step;
-                    _slipCount++;
-                    _lastSlipK = k;
-                    _lastSlipStepRad = step;
-                    _lastSlipTime = ts;
+                    var residual = step - k * 2.0 * Math.PI;
+                    if (Math.Abs(residual) < 0.35)
+                    {
+                        slipK = k;
+                        slipStepRad = step;
+                        _slipCount++;
+                        _lastSlipTime = ts;
+                    }
                 }
             }
+
+            _prevPhaseDiffRadRaw = result.PhaseDiffRad;
+            slipCount = _slipCount;
+            lastSlipTime = _lastSlipTime;
+            history = _history;
+            logToHistory = _enableHistoryLogging;
         }
 
-        _prevPhaseDiffRadRaw = result.PhaseDiffRad;
-        if (_settings.EnableHistoryLogging)
+        if (logToHistory)
         {
-            _history?.Enqueue(ts.ToString("O"), phaseRad, phasePs, result.BeatFreq);
+            history?.Enqueue(ts.ToString("O"), phaseRad, phasePs, result.BeatFreq);
         }
 
         LivePointAvailable?.Invoke(new LivePoint
@@ -346,22 +397,33 @@ public sealed class DmtdCaptureService : IDisposable
             RmsA = result.RmsA,
             RmsB = result.RmsB,
             SlipK = slipK,
-            SlipCount = _slipCount,
+            SlipCount = slipCount,
             SlipStepRad = slipStepRad,
-            LastSlipTime = _lastSlipTime
+            LastSlipTime = lastSlipTime
         });
     }
 
     private void OnDataAvailable(object? sender, WaveInEventArgs e)
     {
-        if (_capture is null || e.BytesRecorded == 0)
+        if (e.BytesRecorded == 0 || !_capturing)
         {
             return;
         }
 
         try
         {
-            var (left, right) = Deinterleave(e.Buffer, e.BytesRecorded, _capture.WaveFormat);
+            WaveFormat? format;
+            lock (_audioBufferLock)
+            {
+                if (!_capturing || _activeWaveFormat is null)
+                {
+                    return;
+                }
+
+                format = _activeWaveFormat;
+            }
+
+            var (left, right) = Deinterleave(e.Buffer, e.BytesRecorded, format);
             if (left.Length == 0)
             {
                 return;
@@ -378,22 +440,46 @@ public sealed class DmtdCaptureService : IDisposable
 
     private void AppendSamples(float[] left, float[] right)
     {
-        if (_settings is null || left.Length == 0)
+        if (left.Length == 0)
         {
             return;
         }
 
-        _blockLeft.AddRange(left);
-        _blockRight.AddRange(right);
-
-        var blockSize = _settings.ResolveBlockSize(SampleRate);
-        while (_blockLeft.Count >= blockSize)
+        var dropped = false;
+        lock (_audioBufferLock)
         {
-            var blockLeft = _blockLeft.GetRange(0, blockSize).ToArray();
-            var blockRight = _blockRight.GetRange(0, blockSize).ToArray();
-            _blockLeft.RemoveRange(0, blockSize);
-            _blockRight.RemoveRange(0, blockSize);
-            _blockQueue.Enqueue((blockLeft, blockRight));
+            if (!_capturing || _blockQueue is null)
+            {
+                return;
+            }
+
+            _blockLeft.AddRange(left);
+            _blockRight.AddRange(right);
+
+            while (_blockLeft.Count >= _blockSize)
+            {
+                var blockLeft = _blockLeft.GetRange(0, _blockSize).ToArray();
+                var blockRight = _blockRight.GetRange(0, _blockSize).ToArray();
+                _blockLeft.RemoveRange(0, _blockSize);
+                _blockRight.RemoveRange(0, _blockSize);
+
+                try
+                {
+                    if (!_blockQueue.TryAdd((blockLeft, blockRight)))
+                    {
+                        dropped = true;
+                    }
+                }
+                catch (InvalidOperationException)
+                {
+                    break;
+                }
+            }
+        }
+
+        if (dropped)
+        {
+            ErrorOccurred?.Invoke("DSP queue full; dropped an audio block.");
         }
     }
 
@@ -470,9 +556,6 @@ public sealed class DmtdCaptureService : IDisposable
             $"Unsupported capture format: {format.Encoding}, {format.BitsPerSample}-bit.");
     }
 
-    private static readonly Guid MediaSubtypeIeeeFloat = new("00000003-0000-0010-8000-00aa00389b71");
-    private static readonly Guid MediaSubtypePcm = new("00000001-0000-0010-8000-00aa00389b71");
-
     private static bool IsIeeeFloat(WaveFormat format) =>
         format.Encoding == WaveFormatEncoding.IeeeFloat ||
         (format is WaveFormatExtensible ext && ext.SubFormat == MediaSubtypeIeeeFloat);
@@ -504,27 +587,9 @@ public sealed class DmtdCaptureService : IDisposable
     {
         CaptureUnwrapState();
         StopCaptureStream();
-        _processor = null;
-        _processorConfig = null;
-    }
-
-    private readonly record struct ProcessorConfig(
-        int SampleRate,
-        double BeatFrequency,
-        double RefFrequency,
-        FreqEstimator FreqEstimator,
-        FreqSource FreqSource,
-        double IqMinMag,
-        IqWindow IqWindow)
-    {
-        public static ProcessorConfig From(DmtdSettings settings) =>
-            new(
-                settings.SampleRate,
-                settings.BeatFrequency,
-                settings.RefFrequency,
-                settings.FreqEstimator,
-                settings.FreqSource,
-                settings.IqMinMag,
-                settings.IqWindow);
+        lock (_stateLock)
+        {
+            _processor = null;
+        }
     }
 }

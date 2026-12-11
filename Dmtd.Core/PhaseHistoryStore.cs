@@ -1,16 +1,27 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Text;
 using Microsoft.Data.Sqlite;
 
 namespace Dmtd.Core;
 
 public sealed class PhaseHistoryStore : IDisposable
 {
+    private readonly record struct QueueItem(
+        string? Ts,
+        double PhaseRad,
+        double PhasePs,
+        double BeatFreq,
+        TaskCompletionSource? FlushSignal)
+    {
+        public bool IsFlush => FlushSignal is not null;
+    }
+
     private readonly string _dbPath;
     private readonly object _dbLock = new();
-    private readonly BlockingCollection<(string Ts, double PhaseRad, double PhasePs, double BeatFreq)> _queue = new(1024);
+    private readonly BlockingCollection<QueueItem> _queue = new(1024);
     private readonly Thread _writerThread;
-    private SqliteConnection _connection;
+    private readonly SqliteConnection _connection;
     private volatile bool _disposed;
     private string? _lastError;
 
@@ -45,30 +56,47 @@ public sealed class PhaseHistoryStore : IDisposable
 
         try
         {
-            _queue.Add((ts, phaseRad, phasePs, beatFreq));
+            if (!_queue.TryAdd(new QueueItem(ts, phaseRad, phasePs, beatFreq, null), millisecondsTimeout: 250))
+            {
+                const string error = "Phase history write queue is full; dropping row.";
+                _lastError = error;
+                WriteFailed?.Invoke(error);
+            }
         }
         catch (InvalidOperationException)
         {
-            // Store is shutting down.
+            // Store is shutting down or disposed.
         }
     }
 
     public void WaitForPendingWrites(TimeSpan timeout)
     {
-        var deadline = DateTime.UtcNow + timeout;
-        while (!_disposed && _queue.Count > 0 && DateTime.UtcNow < deadline)
+        if (_disposed)
         {
-            Thread.Sleep(10);
+            return;
         }
 
-        // Allow writer thread to finish the current batch.
-        Thread.Sleep(50);
+        var flushSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            if (!_queue.TryAdd(new QueueItem(null, 0, 0, 0, flushSignal), timeout))
+            {
+                return;
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            return;
+        }
+
+        flushSignal.Task.Wait(timeout);
     }
 
     public IReadOnlyList<HistoryRow> Query(HistoryQuery query, int limit = 10_000)
     {
         lock (_dbLock)
         {
+            ThrowIfDisposed();
             using var cmd = _connection.CreateCommand();
             cmd.CommandText = "SELECT ts, phase_rad, phase_ps, beat_freq FROM phase_log";
             AppendWhereClause(cmd, query);
@@ -98,6 +126,7 @@ public sealed class PhaseHistoryStore : IDisposable
     {
         lock (_dbLock)
         {
+            ThrowIfDisposed();
             using var cmd = _connection.CreateCommand();
             cmd.CommandText = "SELECT COUNT(*) FROM phase_log";
             AppendWhereClause(cmd, query);
@@ -112,6 +141,7 @@ public sealed class PhaseHistoryStore : IDisposable
         var cutoff = DateTimeOffset.UtcNow.AddDays(-retentionDays).ToString("O");
         lock (_dbLock)
         {
+            ThrowIfDisposed();
             using var cmd = _connection.CreateCommand();
             cmd.CommandText = "DELETE FROM phase_log WHERE ts < $cutoff";
             cmd.Parameters.AddWithValue("$cutoff", cutoff);
@@ -135,10 +165,51 @@ public sealed class PhaseHistoryStore : IDisposable
 
     public string ExportCsv(string? since = null) => ExportCsv(new HistoryQuery(since));
 
+    public int ExportCsvToFile(HistoryQuery query, string filePath, CancellationToken cancellationToken = default)
+    {
+        var directory = Path.GetDirectoryName(filePath);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        lock (_dbLock)
+        {
+            ThrowIfDisposed();
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = "SELECT ts, phase_rad, phase_ps, beat_freq FROM phase_log";
+            AppendWhereClause(cmd, query);
+            cmd.CommandText += " ORDER BY ts ASC";
+
+            using var reader = cmd.ExecuteReader();
+            using var writer = new StreamWriter(
+                filePath,
+                append: false,
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            writer.WriteLine("ts,phase_rad,phase_ps,beat_freq");
+
+            var count = 0;
+            while (reader.Read())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                writer.WriteLine(FormattableString.Invariant(
+                    $"{reader.GetString(0)},{reader.GetDouble(1)},{reader.GetDouble(2)},{reader.GetDouble(3)}"));
+                count++;
+            }
+
+            return count;
+        }
+    }
+
     public bool CheckIntegrity()
     {
         lock (_dbLock)
         {
+            if (_disposed)
+            {
+                return false;
+            }
+
             try
             {
                 using var cmd = _connection.CreateCommand();
@@ -212,6 +283,9 @@ public sealed class PhaseHistoryStore : IDisposable
     {
         var connection = new SqliteConnection($"Data Source={dbPath}");
         connection.Open();
+        using var pragma = connection.CreateCommand();
+        pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
+        pragma.ExecuteNonQuery();
         return connection;
     }
 
@@ -254,52 +328,80 @@ public sealed class PhaseHistoryStore : IDisposable
 
     private void WriterLoop()
     {
-        while (!_disposed)
+        var rows = new List<QueueItem>(64);
+        var flushes = new List<TaskCompletionSource>(4);
+
+        foreach (var first in _queue.GetConsumingEnumerable())
         {
+            rows.Clear();
+            flushes.Clear();
+
+            AddToBatch(first, rows, flushes);
+            while (rows.Count < 64 && _queue.TryTake(out var extra))
+            {
+                AddToBatch(extra, rows, flushes);
+            }
+
             try
             {
-                if (!_queue.TryTake(out var row, 500))
+                if (rows.Count > 0)
                 {
-                    continue;
-                }
-
-                var batch = new List<(string, double, double, double)> { row };
-                while (batch.Count < 64 && _queue.TryTake(out var extra))
-                {
-                    batch.Add(extra);
-                }
-
-                lock (_dbLock)
-                {
-                    using var tx = _connection.BeginTransaction();
-                    using var cmd = _connection.CreateCommand();
-                    cmd.Transaction = tx;
-                    cmd.CommandText = "INSERT INTO phase_log (ts, phase_rad, phase_ps, beat_freq) VALUES ($ts, $rad, $ps, $bf)";
-                    var pTs = cmd.Parameters.Add("$ts", SqliteType.Text);
-                    var pRad = cmd.Parameters.Add("$rad", SqliteType.Real);
-                    var pPs = cmd.Parameters.Add("$ps", SqliteType.Real);
-                    var pBf = cmd.Parameters.Add("$bf", SqliteType.Real);
-
-                    foreach (var (ts, phaseRad, phasePs, beatFreq) in batch)
+                    lock (_dbLock)
                     {
-                        pTs.Value = ts;
-                        pRad.Value = phaseRad;
-                        pPs.Value = phasePs;
-                        pBf.Value = beatFreq;
-                        cmd.ExecuteNonQuery();
+                        using var tx = _connection.BeginTransaction();
+                        using var cmd = _connection.CreateCommand();
+                        cmd.Transaction = tx;
+                        cmd.CommandText = "INSERT INTO phase_log (ts, phase_rad, phase_ps, beat_freq) VALUES ($ts, $rad, $ps, $bf)";
+                        var pTs = cmd.Parameters.Add("$ts", SqliteType.Text);
+                        var pRad = cmd.Parameters.Add("$rad", SqliteType.Real);
+                        var pPs = cmd.Parameters.Add("$ps", SqliteType.Real);
+                        var pBf = cmd.Parameters.Add("$bf", SqliteType.Real);
+
+                        foreach (var item in rows)
+                        {
+                            pTs.Value = item.Ts!;
+                            pRad.Value = item.PhaseRad;
+                            pPs.Value = item.PhasePs;
+                            pBf.Value = item.BeatFreq;
+                            cmd.ExecuteNonQuery();
+                        }
+
+                        tx.Commit();
                     }
 
-                    tx.Commit();
+                    _lastError = null;
                 }
-
-                _lastError = null;
             }
             catch (Exception ex)
             {
                 _lastError = ex.Message;
                 WriteFailed?.Invoke(ex.Message);
             }
+            finally
+            {
+                foreach (var signal in flushes)
+                {
+                    signal.TrySetResult();
+                }
+            }
         }
+    }
+
+    private static void AddToBatch(QueueItem item, List<QueueItem> rows, List<TaskCompletionSource> flushes)
+    {
+        if (item.IsFlush)
+        {
+            flushes.Add(item.FlushSignal!);
+        }
+        else
+        {
+            rows.Add(item);
+        }
+    }
+
+    private void ThrowIfDisposed()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
     }
 
     public void Dispose()
@@ -311,7 +413,11 @@ public sealed class PhaseHistoryStore : IDisposable
 
         _disposed = true;
         _queue.CompleteAdding();
-        _writerThread.Join(TimeSpan.FromSeconds(5));
+        if (_writerThread.Join(TimeSpan.FromSeconds(5)))
+        {
+            _queue.Dispose();
+        }
+
         lock (_dbLock)
         {
             _connection.Dispose();

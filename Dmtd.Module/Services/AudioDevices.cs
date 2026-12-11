@@ -15,11 +15,14 @@ public static class AudioDeviceEnumerator
 {
     public static IReadOnlyList<AudioDeviceInfo> GetInputDevices()
     {
-        var enumerator = new MMDeviceEnumerator();
+        using var enumerator = new MMDeviceEnumerator();
         var devices = new List<AudioDeviceInfo>();
         foreach (var endpoint in enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active))
         {
-            devices.Add(new AudioDeviceInfo { Id = endpoint.ID, Name = endpoint.FriendlyName });
+            using (endpoint)
+            {
+                devices.Add(new AudioDeviceInfo { Id = endpoint.ID, Name = endpoint.FriendlyName });
+            }
         }
 
         return devices;
@@ -27,11 +30,14 @@ public static class AudioDeviceEnumerator
 
     public static IReadOnlyList<AudioDeviceInfo> GetOutputDevices()
     {
-        var enumerator = new MMDeviceEnumerator();
+        using var enumerator = new MMDeviceEnumerator();
         var devices = new List<AudioDeviceInfo>();
         foreach (var endpoint in enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
         {
-            devices.Add(new AudioDeviceInfo { Id = endpoint.ID, Name = endpoint.FriendlyName });
+            using (endpoint)
+            {
+                devices.Add(new AudioDeviceInfo { Id = endpoint.ID, Name = endpoint.FriendlyName });
+            }
         }
 
         return devices;

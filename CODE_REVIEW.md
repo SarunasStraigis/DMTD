@@ -84,42 +84,29 @@ Review notes from full codebase inspection (`PhaseLab.slnx`, v1.0.9). Check off 
 
 ## 3. Concurrency, Resource Lifecycle, Persistence & Performance
 
-- [ ] **Modules and SQLite `PhaseHistoryStore` are never disposed on app exit**
-  - **Where:** [IMeasurementModule.cs](PhaseLab.UI/IMeasurementModule.cs), [App.xaml.cs](PhaseLab.Shell/App.xaml.cs#L41-L55), [DmtdMeasurementModule.cs](Dmtd.Module/DmtdMeasurementModule.cs), [JitterMeasurementModule.cs](JitterMeasurement.Module/JitterMeasurementModule.cs), [PhaseHistoryStore.cs](Dmtd.Core/PhaseHistoryStore.cs#L249-L311)
-  - **Cause:** `IMeasurementModule` does not extend `IDisposable`, `App.OnExit` (`async void`) never disposes ViewModels/stores, and `PhaseHistoryStore.Dispose()` flips `_disposed = true` immediately so `WriterLoop` drops queued rows instead of draining them (and `_queue` is never disposed).
-  - **Fix:** Make `IMeasurementModule : IDisposable`, dispose all modules cleanly on exit (synchronously waiting for API stop/store flush before exit finishes), and drain `_queue.GetConsumingEnumerable()` in `PhaseHistoryStore.WriterLoop` before disposing `_queue`.
+- [x] **Modules and SQLite `PhaseHistoryStore` are never disposed on app exit**
+  - **Where:** [IMeasurementModule.cs](PhaseLab.UI/IMeasurementModule.cs), [App.xaml.cs](PhaseLab.Shell/App.xaml.cs#L41-L68), [DmtdMeasurementModule.cs](Dmtd.Module/DmtdMeasurementModule.cs), [JitterMeasurementModule.cs](JitterMeasurement.Module/JitterMeasurementModule.cs), [PhaseHistoryStore.cs](Dmtd.Core/PhaseHistoryStore.cs#L340-L435)
+  - **Resolution:** Extended `IMeasurementModule : IDisposable`, implemented `Dispose()` on both modules (without lazily instantiating unused ViewModels during `Deactivate()`), converted `App.OnExit` to synchronously stop Kestrel and dispose all modules before shutdown, and updated `PhaseHistoryStore.WriterLoop`/`Dispose` to drain `_queue.GetConsumingEnumerable()` and dispose `_queue`. Added `Dispose_drains_all_queued_rows_before_closing` test.
 
-- [ ] **Thread-safety races across ViewModels, Views, and Capture**
-  - **Where:**
-    - [DmtdViewModel.cs](Dmtd.Module/ViewModels/DmtdViewModel.cs#L901): `_phasePsHistory.Clear()` called without `_phaseHistoryLock`.
-    - [DmtdViewModel.cs](Dmtd.Module/ViewModels/DmtdViewModel.cs#L134) & [MainViewModel.cs](JitterMeasurement.Module/ViewModels/MainViewModel.cs#L64): `_capture.ErrorOccurred` sets UI-bound `StatusText` from audio/worker threads without `Dispatcher`.
-    - [DmtdView.xaml.cs](Dmtd.Module/Views/DmtdView.xaml.cs#L26-L85): `_uiRefreshScheduled` is a non-volatile `bool` shared between DSP and UI threads without `Interlocked.Exchange`.
-    - [DmtdViewModel.cs](Dmtd.Module/ViewModels/DmtdViewModel.cs#L1095-L1108): `RepairHistoryDatabase()` disposes `_history` before calling `_capture.SetHistoryStore(null)`.
-    - [DmtdCaptureService.cs](Dmtd.Module/Services/DmtdCaptureService.cs#L12-L52), [L194-L197](Dmtd.Module/Services/DmtdCaptureService.cs#L194-L197), [L258-L264](Dmtd.Module/Services/DmtdCaptureService.cs#L258-L264): Shares mutable `_settings` across 3 threads, spins with `Thread.Sleep(1)` on an unbounded `_blockQueue`, and permanently bricks capture (`_shutdownFailed = true`) if a large block takes >500 ms to finish during stop.
-  - **Fix:** Lock `_phasePsHistory.Clear()`, marshal `ErrorOccurred` to Dispatcher, use `Interlocked.Exchange` for `_uiRefreshScheduled`, snapshot immutable settings into `DmtdCaptureService`, switch `_blockQueue` to a bounded `BlockingCollection` / `Channel<T>` (eliminating the 1 ms spin loop), wait cleanly for the active block (or allow cancellation inside `ProcessBlock`), and detach `_history` from `_capture` before disposing during repair.
+- [x] **Thread-safety races across ViewModels, Views, and Capture**
+  - **Where:** [DmtdViewModel.cs](Dmtd.Module/ViewModels/DmtdViewModel.cs), [MainViewModel.cs](JitterMeasurement.Module/ViewModels/MainViewModel.cs), [DmtdView.xaml.cs](Dmtd.Module/Views/DmtdView.xaml.cs), [DmtdCaptureService.cs](Dmtd.Module/Services/DmtdCaptureService.cs)
+  - **Resolution:** Locked `_phasePsHistory.Clear()` in `ResetPhaseSession()`, marshaled `_capture.ErrorOccurred` onto WPF `Dispatcher` in both ViewModels, switched `_uiRefreshScheduled` to `Interlocked.Exchange`, detached `_capture.SetHistoryStore(null)` before disposing `_history` in `RepairHistoryDatabase()`, and refactored `DmtdCaptureService` to use locked audio buffers, snapshotted settings, per-session bounded `BlockingCollection` (capacity 16, zero spin-loop), and isolated workers (eliminating `_shutdownFailed` bricking).
 
-- [ ] **UI-thread blocking in Jitter DSP and DMTD logging/export**
-  - **Where:** [MainViewModel.cs](JitterMeasurement.Module/ViewModels/MainViewModel.cs#L66-L70), [L485-L503](JitterMeasurement.Module/ViewModels/MainViewModel.cs#L485-L503); [DmtdViewModel.cs](Dmtd.Module/ViewModels/DmtdViewModel.cs#L908-L961), [L1025-L1079](Dmtd.Module/ViewModels/DmtdViewModel.cs#L1025-L1079)
-  - **Cause:**
-    - Jitter runs full FFT + Welch PSD synchronously on the UI thread at 30 Hz.
-    - DMTD runs `WaitForPendingWrites(250ms)` + SQLite `COUNT(*)` on every single block even when the Logging tab isn't open.
-    - `DownloadLogCsv()` runs `WaitForPendingWrites(5s)`, `PRAGMA integrity_check`, and `ExportCsv` (loading up to 1,000,000 rows into a single in-memory `string`) synchronously on the UI thread.
-  - **Fix:** Move Jitter analysis off the UI thread (single-flight background worker posting snapshots to UI), throttle/gate DMTD row-count refresh to when the Logging tab is active (or track session count incrementally), and stream CSV export asynchronously directly to a `StreamWriter`.
+- [x] **UI-thread blocking in Jitter DSP and DMTD logging/export**
+  - **Where:** [MainViewModel.cs](JitterMeasurement.Module/ViewModels/MainViewModel.cs#L502-L545), [DmtdViewModel.cs](Dmtd.Module/ViewModels/DmtdViewModel.cs#L940-L1150), [PhaseHistoryStore.cs](Dmtd.Core/PhaseHistoryStore.cs#L156-L190)
+  - **Resolution:** Moved Jitter analysis to a single-flight background `Task.Run` posting snapshots back via `Dispatcher.BeginInvoke` (with generation guard), gated DMTD row-count refreshes to when the Logging tab is active (with 1 s throttle and filtered `SelectionChanged` source), and converted `DownloadLogCsvAsync` to stream directly to disk via `PhaseHistoryStore.ExportCsvToFile` on a background thread.
 
-- [ ] **Per-block LOH allocations in `DmtdProcessor` FFT**
-  - **Where:** [DmtdProcessor.cs](Dmtd.Core/DmtdProcessor.cs#L322-L355)
-  - **Cause:** `ComputeWindowedFft` still allocates `Complex[fftLen]` and `double[spectrumLength]` per block. *(Note: the ~9 MB IQ intermediate arrays were eliminated in Section 2 via a fused single-pass loop.)*
-  - **Fix:** Reuse/pool FFT buffers (`ArrayPool<T>` or instance scratch buffers).
+- [x] **Per-block LOH allocations in `DmtdProcessor` FFT**
+  - **Where:** [DmtdProcessor.cs](Dmtd.Core/DmtdProcessor.cs#L322-L360)
+  - **Resolution:** Reused instance scratch buffers (`_fftBuffer`, `_fftMag`) in `ComputeWindowedFft`, achieving zero steady-state per-block heap/LOH allocations across the entire DMTD DSP path. Added varying-block-size regression test.
 
-- [ ] **WASAPI COM object leaks (`MMDeviceEnumerator` / `MMDevice`)**
-  - **Where:** [AudioDevices.cs](Dmtd.Module/Services/AudioDevices.cs#L18-L38), [AudioCaptureService.cs](JitterMeasurement.Module/Services/AudioCaptureService.cs#L32-L53), [DmtdCaptureService.cs](Dmtd.Module/Services/DmtdCaptureService.cs#L65), [WasapiCaptureFormat.cs](PhaseLab.UI/WasapiCaptureFormat.cs#L31)
-  - **Cause:** `MMDeviceEnumerator` and enumerated/resolved `MMDevice` instances are never disposed (`WasapiCapture` does not dispose the `MMDevice` passed to it).
-  - **Fix:** Dispose `MMDeviceEnumerator` and `MMDevice` properly with `using` / tracked field disposal on stop.
+- [x] **WASAPI COM object leaks (`MMDeviceEnumerator` / `MMDevice`)**
+  - **Where:** [AudioDevices.cs](Dmtd.Module/Services/AudioDevices.cs), [AudioCaptureService.cs](JitterMeasurement.Module/Services/AudioCaptureService.cs), [DmtdCaptureService.cs](Dmtd.Module/Services/DmtdCaptureService.cs), [WasapiCaptureFormat.cs](PhaseLab.UI/WasapiCaptureFormat.cs)
+  - **Resolution:** Disposed all `MMDeviceEnumerator` and enumerated/active `MMDevice` COM wrappers cleanly with `using` and tracked `_captureDevice` disposal on stop/failure.
 
-- [ ] **SQLite & settings store durability**
-  - **Where:** [PhaseHistoryStore.cs](Dmtd.Core/PhaseHistoryStore.cs#L50-L60), [L203-L208](Dmtd.Core/PhaseHistoryStore.cs#L203-L208); [DmtdSettingsStore.cs](Dmtd.Core/DmtdSettingsStore.cs#L29-L40); [ShellSettingsStore.cs](PhaseLab.Shell/Services/ShellSettingsStore.cs#L34-L45); [SettingsStore.cs](JitterMeasurement.Module/Services/SettingsStore.cs#L33-L44)
-  - **Cause:** `PhaseHistoryStore` never enables `PRAGMA journal_mode=WAL;` or `busy_timeout`, and `WaitForPendingWrites` uses `Thread.Sleep(50)` instead of a flush barrier. Settings stores overwrite files non-atomically (`File.WriteAllText`) and swallow all load errors without logging or backup.
-  - **Fix:** Enable SQLite WAL mode + `busy_timeout`, implement a real flush sentinel (`ManualResetEventSlim`) in `PhaseHistoryStore`, and write settings atomically (write to `.tmp` then `File.Move(..., overwrite: true)`).
+- [x] **SQLite & settings store durability**
+  - **Where:** [PhaseHistoryStore.cs](Dmtd.Core/PhaseHistoryStore.cs), [DmtdSettingsStore.cs](Dmtd.Core/DmtdSettingsStore.cs), [ShellSettingsStore.cs](PhaseLab.Shell/Services/ShellSettingsStore.cs), [SettingsStore.cs](JitterMeasurement.Module/Services/SettingsStore.cs)
+  - **Resolution:** Enabled SQLite `PRAGMA journal_mode=WAL; synchronous=NORMAL; busy_timeout=5000;`, replaced `Thread.Sleep(50)` in `WaitForPendingWrites` with a deterministic `TaskCompletionSource` flush barrier, and updated all three settings stores to perform atomic temp-file + `File.Move(..., overwrite: true)` writes.
 
 ---
 
@@ -137,7 +124,6 @@ Review notes from full codebase inspection (`PhaseLab.slnx`, v1.0.9). Check off 
 
 - [ ] **Minor UI & plot issues**
   - **Where:**
-    - [DmtdView.xaml.cs](Dmtd.Module/Views/DmtdView.xaml.cs#L169-L175): `SidePanelTabControl_SelectionChanged` doesn't check `ReferenceEquals(e.OriginalSource, SidePanelTabControl)`, firing on child ComboBox changes.
     - [DmtdView.xaml.cs](Dmtd.Module/Views/DmtdView.xaml.cs#L210-L272): `PhasePlot` resets zoom every block (no Autoscale toggle), and `ChannelPlot` only refreshes on block completion instead of smoothly.
     - [JitterView.xaml.cs](JitterMeasurement.Module/Views/JitterView.xaml.cs#L154-L158): Right axis (`CumulativeJitterFs`) isn't autoscaled after calibrating if initial scaling already happened before calibration.
     - [WasapiCaptureFormat.cs](PhaseLab.UI/WasapiCaptureFormat.cs#L52-L70) & [DmtdViewModel.cs](Dmtd.Module/ViewModels/DmtdViewModel.cs#L241): Formats `44100 Hz` as `"44 kHz"` (`:F0`).
@@ -169,7 +155,7 @@ Review notes from full codebase inspection (`PhaseLab.slnx`, v1.0.9). Check off 
   - **Issues:**
     - `AppDataPaths` lives in `Dmtd.Core` despite defining Shell/Jitter paths (while Shell and Jitter duplicate those paths).
     - Duplicated `AudioDeviceInfo`, `RelayCommand`, `OnUi` dispatcher helper, and WASAPI device enumeration/capture across modules, with inconsistent sample-rate lists (`44.1/48/96/192` vs `44.1/48/88.2/96/176.4/192 kHz`).
-    - Unused dead code (`DmtdCaptureService.ApplySettings`, `_processorConfig`, `_lastSlipK`, `_lastSlipStepRad`, `AudioDeviceEnumerator.GetOutputDevices`, `CalibrationService.Calibrate`, `SignalProcessor.DecimateForDisplay`, `JitterView.DisposeViewModel`, `WasapiCaptureFormat.IsSharedFormatSupported`).
+    - Unused dead code (`AudioDeviceEnumerator.GetOutputDevices`, `CalibrationService.Calibrate`, `SignalProcessor.DecimateForDisplay`, `WasapiCaptureFormat.IsSharedFormatSupported`). *(Removed `DmtdCaptureService.ApplySettings`, `_processorConfig`, `_lastSlipK`, `_lastSlipStepRad`, and `JitterView.DisposeViewModel` in Section 3.)*
     - `SkiaSharp.Views.WPF 3.119.0` triggers `NU1701` warnings on `net8.0-windows`, and `.gitignore` is missing Python rules (`__pycache__/`, `*.pyc`).
 
 ---

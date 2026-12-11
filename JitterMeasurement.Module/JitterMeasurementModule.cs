@@ -29,9 +29,11 @@ public sealed class JitterMeasurementModule : IMeasurementModule
 
     public void Deactivate()
     {
-        if (ViewModel.IsCapturing)
+        if (_viewModel is { IsCapturing: true })
         {
-            ViewModel.StartStopCommand.Execute(null);
+            _viewModel.StartStopCommand.Execute(null);
         }
     }
+
+    public void Dispose() => _viewModel?.Dispose();
 }

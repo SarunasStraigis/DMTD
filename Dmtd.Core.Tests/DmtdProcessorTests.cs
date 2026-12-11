@@ -195,4 +195,34 @@ public class DmtdProcessorTests
         Assert.True(Math.Abs(mean.Value) > 5550.0, $"Expected circular mean near ±5555.5 ps, got {mean.Value}");
         Assert.InRange(stats.Value.Std, 4.0, 7.0);
     }
+
+    [Fact]
+    public void ProcessBlock_FftScratchBuffers_HandleVaryingBlockSizesCleanly()
+    {
+        const int sampleRate = 48_000;
+        var settings = new DmtdSettings
+        {
+            SampleRate = sampleRate,
+            BeatFrequency = 1000.0,
+            RefFrequency = 90_000_000,
+            FreqEstimator = FreqEstimator.FftPeak
+        };
+
+        var processor = new DmtdProcessor(settings);
+        foreach (var n in new[] { 2400, 4800, 3000, 9600 })
+        {
+            var chA = new float[n];
+            var chB = new float[n];
+            for (var i = 0; i < n; i++)
+            {
+                var phase = 2.0 * Math.PI * 1000.0 * i / sampleRate;
+                chA[i] = (float)(0.5 * Math.Sin(phase));
+                chB[i] = (float)(0.5 * Math.Sin(phase + 0.02));
+            }
+
+            var result = processor.ProcessBlock(chA, chB);
+            Assert.InRange(result.BeatFreq, 999.0, 1001.0);
+            Assert.InRange(result.PhaseDiffRad, 0.018, 0.022);
+        }
+    }
 }

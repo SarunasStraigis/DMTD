@@ -38,17 +38,28 @@ public partial class App : Application
         await UpdateService.CheckForUpdatesAsync();
     }
 
-    private async void OnExit(object sender, ExitEventArgs e)
+    private void OnExit(object sender, ExitEventArgs e)
     {
+        if (_apiHost is not null)
+        {
+            var host = _apiHost;
+            _apiHost = null;
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                Task.Run(() => host.StopAsync(cts.Token)).Wait(TimeSpan.FromSeconds(4));
+                Task.Run(() => host.DisposeAsync().AsTask()).Wait(TimeSpan.FromSeconds(2));
+            }
+            catch
+            {
+                // Best-effort shutdown.
+            }
+        }
+
         foreach (var module in _modules)
         {
             module.Deactivate();
-        }
-
-        if (_apiHost is not null)
-        {
-            await _apiHost.DisposeAsync();
-            _apiHost = null;
+            module.Dispose();
         }
 
         ThemeService.Shutdown();

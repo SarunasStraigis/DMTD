@@ -61,6 +61,27 @@ public static class ShellSettingsStore
         }
 
         var json = JsonSerializer.Serialize(settings, JsonOptions);
-        File.WriteAllText(filePath, json);
+        var tempPath = $"{filePath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(tempPath, json);
+            File.Move(tempPath, filePath, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
+            catch
+            {
+                // Best-effort temp cleanup.
+            }
+
+            throw;
+        }
     }
 }

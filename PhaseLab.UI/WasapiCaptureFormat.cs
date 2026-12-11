@@ -28,7 +28,7 @@ public static class WasapiCaptureFormat
 
     public static MMDevice ResolveDevice(string? deviceId)
     {
-        var enumerator = new MMDeviceEnumerator();
+        using var enumerator = new MMDeviceEnumerator();
         if (!string.IsNullOrWhiteSpace(deviceId))
         {
             try

@@ -14,7 +14,9 @@ public sealed class AudioDeviceInfo
 
 public sealed class AudioCaptureService : IDisposable
 {
+    private MMDevice? _captureDevice;
     private WasapiCapture? _capture;
+    private WaveFormat? _captureFormat;
     private int _sampleRate = 192_000;
     private int _inputChannelIndex;
 
@@ -29,16 +31,19 @@ public sealed class AudioCaptureService : IDisposable
 
     public static IReadOnlyList<AudioDeviceInfo> GetInputDevices()
     {
-        var enumerator = new MMDeviceEnumerator();
+        using var enumerator = new MMDeviceEnumerator();
         var devices = new List<AudioDeviceInfo>();
 
         foreach (var endpoint in enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active))
         {
-            devices.Add(new AudioDeviceInfo
+            using (endpoint)
             {
-                Id = endpoint.ID,
-                Name = endpoint.FriendlyName
-            });
+                devices.Add(new AudioDeviceInfo
+                {
+                    Id = endpoint.ID,
+                    Name = endpoint.FriendlyName
+                });
+            }
         }
 
         return devices;
@@ -50,7 +55,13 @@ public sealed class AudioCaptureService : IDisposable
 
         _inputChannelIndex = Math.Max(0, inputChannelIndex);
         var device = WasapiCaptureFormat.ResolveDevice(deviceId);
-        var mixFormat = device.AudioClient.MixFormat;
+        var mixFormat = device.AudioClient?.MixFormat;
+        if (mixFormat is null)
+        {
+            device.Dispose();
+            throw new InvalidOperationException("Audio device is unavailable or has no mix format.");
+        }
+
         var channelCount = Math.Max(1, mixFormat.Channels);
 
         if (_inputChannelIndex >= channelCount)
@@ -60,6 +71,7 @@ public sealed class AudioCaptureService : IDisposable
                 $"Input channel {inputChannelIndex + 1} is not available. Using input 1.");
         }
 
+        _captureDevice = device;
         _capture = new WasapiCapture(device)
         {
             ShareMode = AudioClientShareMode.Shared
@@ -80,6 +92,9 @@ public sealed class AudioCaptureService : IDisposable
             _capture.RecordingStopped -= OnRecordingStopped;
             _capture.Dispose();
             _capture = null;
+            _captureDevice?.Dispose();
+            _captureDevice = null;
+            _captureFormat = null;
 
             throw new InvalidOperationException(
                 $"Could not open device at {requestedSampleRate} Hz. " +
@@ -87,7 +102,8 @@ public sealed class AudioCaptureService : IDisposable
                 ex);
         }
 
-        _sampleRate = _capture.WaveFormat.SampleRate;
+        _captureFormat = _capture.WaveFormat;
+        _sampleRate = _captureFormat.SampleRate;
 
         if (_sampleRate != requestedSampleRate)
         {
@@ -101,28 +117,31 @@ public sealed class AudioCaptureService : IDisposable
 
     public void Stop()
     {
-        if (_capture is null)
+        if (_capture is not null)
         {
-            return;
+            _capture.DataAvailable -= OnDataAvailable;
+            _capture.RecordingStopped -= OnRecordingStopped;
+            _capture.StopRecording();
+            _capture.Dispose();
+            _capture = null;
         }
 
-        _capture.DataAvailable -= OnDataAvailable;
-        _capture.RecordingStopped -= OnRecordingStopped;
-        _capture.StopRecording();
-        _capture.Dispose();
-        _capture = null;
+        _captureFormat = null;
+        _captureDevice?.Dispose();
+        _captureDevice = null;
     }
 
     private void OnDataAvailable(object? sender, WaveInEventArgs e)
     {
-        if (e.BytesRecorded == 0 || _capture is null)
+        var format = _captureFormat;
+        if (e.BytesRecorded == 0 || format is null)
         {
             return;
         }
 
         try
         {
-            var floats = ConvertBuffer(e.Buffer, e.BytesRecorded, _capture.WaveFormat, _inputChannelIndex);
+            var floats = ConvertBuffer(e.Buffer, e.BytesRecorded, format, _inputChannelIndex);
             if (floats.Length > 0)
             {
                 SamplesAvailable?.Invoke(floats);

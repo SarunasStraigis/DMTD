@@ -117,6 +117,55 @@ public sealed class PhaseHistoryStoreTests : IDisposable
         }
     }
 
+    [Fact]
+    public void Dispose_drains_all_queued_rows_before_closing()
+    {
+        const int rowCount = 150;
+        using (var store = new PhaseHistoryStore(_dbPath))
+        {
+            for (var i = 0; i < rowCount; i++)
+            {
+                store.Enqueue($"2026-06-01T10:00:{i / 60:D2}.{i % 60:D3}0000+00:00", 0.01 * i, 10.0 * i, 1000.0);
+            }
+            // Deliberately do NOT call WaitForPendingWrites; Dispose must drain the queue.
+        }
+
+        using var reopened = new PhaseHistoryStore(_dbPath);
+        Assert.Equal(rowCount, reopened.Count());
+        Assert.True(reopened.CheckIntegrity());
+    }
+
+    [Fact]
+    public void ExportCsvToFile_streams_rows_in_chronological_order_with_invariant_culture()
+    {
+        var csvPath = Path.Combine(Path.GetTempPath(), $"dmtd-stream-export-{Guid.NewGuid():N}.csv");
+        _cleanupPaths.Add(csvPath);
+
+        var originalCulture = Thread.CurrentThread.CurrentCulture;
+        try
+        {
+            Thread.CurrentThread.CurrentCulture = new CultureInfo("lt-LT");
+
+            using var store = new PhaseHistoryStore(_dbPath);
+            store.Enqueue("2026-06-01T10:00:02.0000000+00:00", 0.25, 250.5, 1000.25);
+            store.Enqueue("2026-06-01T10:00:01.0000000+00:00", 0.125, 125.25, 999.75);
+            store.WaitForPendingWrites(TimeSpan.FromSeconds(5));
+
+            var exportedCount = store.ExportCsvToFile(default, csvPath);
+
+            Assert.Equal(2, exportedCount);
+            var lines = File.ReadAllLines(csvPath);
+            Assert.Equal(3, lines.Length);
+            Assert.Equal("ts,phase_rad,phase_ps,beat_freq", lines[0]);
+            Assert.Equal("2026-06-01T10:00:01.0000000+00:00,0.125,125.25,999.75", lines[1]);
+            Assert.Equal("2026-06-01T10:00:02.0000000+00:00,0.25,250.5,1000.25", lines[2]);
+        }
+        finally
+        {
+            Thread.CurrentThread.CurrentCulture = originalCulture;
+        }
+    }
+
     public void Dispose()
     {
         foreach (var path in _cleanupPaths.Distinct())

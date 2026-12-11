@@ -3,7 +3,7 @@ using PhaseLab.Api;
 
 namespace PhaseLab.UI;
 
-public interface IMeasurementModule
+public interface IMeasurementModule : IDisposable
 {
     string Id { get; }
     string DisplayName { get; }

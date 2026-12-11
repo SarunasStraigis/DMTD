@@ -20,6 +20,8 @@ public sealed class DmtdProcessor
     private double? _prevRawDiff;
     private double _unwrapOffsetDiff;
     private double? _lastEstimatedFreq;
+    private Complex[]? _fftBuffer;
+    private double[]? _fftMag;
 
     public DmtdProcessor(DmtdSettings settings)
     {
@@ -367,7 +369,15 @@ public sealed class DmtdProcessor
         mean /= n;
 
         var fftLen = NextPowerOfTwo(n);
-        var buffer = new Complex[fftLen];
+        var spectrumLength = fftLen / 2 + 1;
+        if (_fftBuffer is null || _fftBuffer.Length != fftLen)
+        {
+            _fftBuffer = new Complex[fftLen];
+            _fftMag = new double[spectrumLength];
+        }
+
+        var buffer = _fftBuffer;
+        var mag = _fftMag!;
         var useHann = n >= 4;
         var hannStep = useHann ? 2.0 * Math.PI / (n - 1) : 0.0;
         for (var i = 0; i < n; i++)
@@ -377,10 +387,13 @@ public sealed class DmtdProcessor
             buffer[i] = new Complex(sample * w, 0);
         }
 
+        if (fftLen > n)
+        {
+            Array.Clear(buffer, n, fftLen - n);
+        }
+
         Fourier.Forward(buffer, FourierOptions.Matlab);
 
-        var spectrumLength = fftLen / 2 + 1;
-        var mag = new double[spectrumLength];
         for (var i = 0; i < spectrumLength; i++)
         {
             mag[i] = buffer[i].Magnitude;

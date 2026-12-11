@@ -30,12 +30,6 @@ public partial class JitterView : UserControl
         UpdateAutoscaleButtonLabels();
     }
 
-    public void DisposeViewModel()
-    {
-        ThemeService.ThemeChanged -= OnThemeChanged;
-        _viewModel.Dispose();
-    }
-
     private void OnThemeChanged(AppTheme theme)
     {
         Dispatcher.Invoke(() =>

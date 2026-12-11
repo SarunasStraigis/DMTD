@@ -5,6 +5,7 @@ using ScottPlot;
 using ScottPlot.Plottables;
 using System.Collections.Concurrent;
 using System.ComponentModel;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -23,7 +24,7 @@ public partial class DmtdView : UserControl
     private readonly ConcurrentQueue<LivePoint> _pendingPoints = new();
     private LivePoint? _latestPoint;
     private double _sessionStart;
-    private bool _uiRefreshScheduled;
+    private int _uiRefreshScheduled;
     private DateTime _lastPhasePlotRefresh = DateTime.MinValue;
     private DateTime _lastChannelPlotRefresh = DateTime.MinValue;
 
@@ -71,18 +72,17 @@ public partial class DmtdView : UserControl
 
     private void ScheduleUiRefresh()
     {
-        if (_uiRefreshScheduled)
+        if (Interlocked.Exchange(ref _uiRefreshScheduled, 1) != 0)
         {
             return;
         }
 
-        _uiRefreshScheduled = true;
         Dispatcher.BeginInvoke(DispatcherPriority.Background, ProcessPendingUiUpdates);
     }
 
     private void ProcessPendingUiUpdates()
     {
-        _uiRefreshScheduled = false;
+        Interlocked.Exchange(ref _uiRefreshScheduled, 0);
 
         var hadPoints = false;
         while (_pendingPoints.TryDequeue(out var point))
@@ -113,6 +113,11 @@ public partial class DmtdView : UserControl
         {
             UpdateChannelPlot();
             _lastChannelPlotRefresh = now;
+        }
+
+        if (!_pendingPoints.IsEmpty)
+        {
+            ScheduleUiRefresh();
         }
     }
 
@@ -168,10 +173,12 @@ public partial class DmtdView : UserControl
 
     private void SidePanelTabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (SidePanelTabControl.SelectedItem == LoggingTab)
+        if (!ReferenceEquals(e.OriginalSource, SidePanelTabControl))
         {
-            _viewModel.ActivateLoggingTab();
+            return;
         }
+
+        _viewModel.SetLoggingTabActive(SidePanelTabControl.SelectedItem == LoggingTab);
     }
 
     private void AppendMovingAverage()

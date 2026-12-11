@@ -62,7 +62,33 @@ public static class DmtdSettingsStore
         }
 
         var json = JsonSerializer.Serialize(settings, JsonOptions);
-        File.WriteAllText(filePath, json);
+        WriteAllTextAtomic(filePath, json);
+    }
+
+    private static void WriteAllTextAtomic(string filePath, string content)
+    {
+        var tempPath = $"{filePath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(tempPath, content);
+            File.Move(tempPath, filePath, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
+            catch
+            {
+                // Best-effort temp cleanup.
+            }
+
+            throw;
+        }
     }
 
     private static DmtdSettings? TryMigrateFromRepoConfig()
