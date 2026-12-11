@@ -189,14 +189,22 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         get => _settings.FundamentalHz / 1_000_000.0;
         set
         {
-            var hz = value * 1_000_000.0;
+            if (!double.IsFinite(value))
+            {
+                OnPropertyChanged();
+                return;
+            }
+
+            var clampedMhz = Math.Clamp(value, 0.001, 100_000.0);
+            var hz = clampedMhz * 1_000_000.0;
             if (Math.Abs(_settings.FundamentalHz - hz) > double.Epsilon)
             {
                 _settings.FundamentalHz = hz;
-                OnPropertyChanged();
                 UpdateMetricDisplay();
                 PersistSettings();
             }
+
+            OnPropertyChanged();
         }
     }
 
@@ -205,13 +213,15 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         get => _settings.HarmonicNumber;
         set
         {
-            if (_settings.HarmonicNumber != value)
+            var clamped = Math.Clamp(value, 1, 1000);
+            if (_settings.HarmonicNumber != clamped)
             {
-                _settings.HarmonicNumber = Math.Max(1, value);
-                OnPropertyChanged();
+                _settings.HarmonicNumber = clamped;
                 UpdateMetricDisplay();
                 PersistSettings();
             }
+
+            OnPropertyChanged();
         }
     }
 
@@ -220,13 +230,21 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         get => _settings.IntegrationBandLowHz;
         set
         {
-            if (Math.Abs(_settings.IntegrationBandLowHz - value) > double.Epsilon)
+            if (!double.IsFinite(value))
             {
-                _settings.IntegrationBandLowHz = value;
                 OnPropertyChanged();
+                return;
+            }
+
+            var clamped = Math.Clamp(value, 0.0, 1_000_000.0);
+            if (Math.Abs(_settings.IntegrationBandLowHz - clamped) > double.Epsilon)
+            {
+                _settings.IntegrationBandLowHz = clamped;
                 PersistSettings();
                 UpdateMetricDisplay();
             }
+
+            OnPropertyChanged();
         }
     }
 
@@ -235,14 +253,22 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         get => _settings.IntegrationBandHighHz;
         set
         {
-            if (Math.Abs(_settings.IntegrationBandHighHz - value) > double.Epsilon)
+            if (!double.IsFinite(value))
             {
-                _settings.IntegrationBandHighHz = value;
                 OnPropertyChanged();
+                return;
+            }
+
+            var clamped = Math.Clamp(value, 0.0, 1_000_000.0);
+            if (Math.Abs(_settings.IntegrationBandHighHz - clamped) > double.Epsilon)
+            {
+                _settings.IntegrationBandHighHz = clamped;
                 PersistSettings();
                 FftViewRangeChanged?.Invoke();
                 UpdateMetricDisplay();
             }
+
+            OnPropertyChanged();
         }
     }
 
@@ -260,14 +286,21 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         get => _settings.FftViewMaxHz / 1000.0;
         set
         {
-            var hz = value <= 0 ? 0 : value * 1000.0;
+            if (!double.IsFinite(value))
+            {
+                OnPropertyChanged();
+                return;
+            }
+
+            var hz = value <= 0 ? 0 : Math.Clamp(value, 0.01, 1000.0) * 1000.0;
             if (Math.Abs(_settings.FftViewMaxHz - hz) > double.Epsilon)
             {
                 _settings.FftViewMaxHz = hz;
-                OnPropertyChanged();
                 PersistSettings();
                 FftViewRangeChanged?.Invoke();
             }
+
+            OnPropertyChanged();
         }
     }
 
@@ -276,13 +309,21 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         get => _settings.TimeWindowMs;
         set
         {
-            if (Math.Abs(_settings.TimeWindowMs - value) > double.Epsilon)
+            if (!double.IsFinite(value))
             {
-                _settings.TimeWindowMs = value;
                 OnPropertyChanged();
+                return;
+            }
+
+            var clamped = Math.Clamp(value, 10.0, 30_000.0);
+            if (Math.Abs(_settings.TimeWindowMs - clamped) > double.Epsilon)
+            {
+                _settings.TimeWindowMs = clamped;
                 RebuildRingBuffer();
                 PersistSettings();
             }
+
+            OnPropertyChanged();
         }
     }
 
@@ -430,8 +471,6 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             var result = _capture.Start(SelectedDevice.Id, requested, SelectedInputChannel - 1);
             if (result.HasMismatch)
             {
-                _settings.SampleRate = result.ActualSampleRateHz;
-                OnPropertyChanged(nameof(SelectedSampleRate));
                 RebuildRingBuffer(result.ActualSampleRateHz);
             }
 

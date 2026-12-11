@@ -117,6 +117,7 @@ The `data` object is module-specific.
 | `phaseDiffPs` | number | Latest differential phase (ps) |
 | `phaseDiffRad` | number | Latest differential phase (rad) |
 | `beatFreqHz` | number | Estimated beat frequency |
+| `refFrequencyHz` | number | Reference frequency used for rad ↔ ps scaling (Hz) |
 | `movingAveragePs` | number | Session moving average |
 | `stdDevPs` | number | Session standard deviation |
 | `maWindow` | int | Moving-average window size |

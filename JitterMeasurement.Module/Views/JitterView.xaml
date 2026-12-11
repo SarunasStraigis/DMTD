@@ -64,28 +64,28 @@
                 <StackPanel Orientation="Horizontal">
                     <TextBlock Text="f0 (MHz):" Style="{StaticResource LabelTextBlock}"/>
                     <TextBox Width="90" Style="{StaticResource StyledTextBox}"
-                             Text="{Binding FundamentalMHz, UpdateSourceTrigger=PropertyChanged}"/>
+                             Text="{Binding FundamentalMHz, UpdateSourceTrigger=LostFocus}"/>
                     <TextBlock Text="Harmonic N:" Style="{StaticResource LabelTextBlock}" Margin="16,0,8,0"/>
                     <TextBox Width="60" Style="{StaticResource StyledTextBox}"
-                             Text="{Binding HarmonicNumber, UpdateSourceTrigger=PropertyChanged}"/>
+                             Text="{Binding HarmonicNumber, UpdateSourceTrigger=LostFocus}"/>
                     <TextBlock Text="Integration (Hz):" Style="{StaticResource LabelTextBlock}" Margin="16,0,8,0">
                         <TextBlock.ToolTip>
                             <TextBlock Text="{Binding IntegrationBandToolTip}" TextWrapping="Wrap" MaxWidth="320"/>
                         </TextBlock.ToolTip>
                     </TextBlock>
                     <TextBox Width="60" Style="{StaticResource StyledTextBox}"
-                             Text="{Binding IntegrationLowHz, UpdateSourceTrigger=PropertyChanged}"
+                             Text="{Binding IntegrationLowHz, UpdateSourceTrigger=LostFocus}"
                              ToolTip="{Binding IntegrationBandToolTip}"/>
                     <TextBlock Text="–" Style="{StaticResource LabelTextBlock}" Margin="4,0"/>
                     <TextBox Width="70" Style="{StaticResource StyledTextBox}"
-                             Text="{Binding IntegrationHighHz, UpdateSourceTrigger=PropertyChanged}"
+                             Text="{Binding IntegrationHighHz, UpdateSourceTrigger=LostFocus}"
                              ToolTip="{Binding IntegrationBandToolTip}"/>
                     <TextBlock Text="FFT view (kHz):" Style="{StaticResource LabelTextBlock}" Margin="16,0,8,0"/>
                     <TextBox Width="50" Style="{StaticResource StyledTextBox}"
-                             Text="{Binding FftViewMaxKHz, UpdateSourceTrigger=PropertyChanged}"/>
+                             Text="{Binding FftViewMaxKHz, UpdateSourceTrigger=LostFocus}"/>
                     <TextBlock Text="Window (ms):" Style="{StaticResource LabelTextBlock}" Margin="16,0,8,0"/>
                     <TextBox Width="60" Style="{StaticResource StyledTextBox}"
-                             Text="{Binding TimeWindowMs, UpdateSourceTrigger=PropertyChanged}"/>
+                             Text="{Binding TimeWindowMs, UpdateSourceTrigger=LostFocus}"/>
                     <Button Content="Calibrate" Command="{Binding CalibrateCommand}"
                             Style="{StaticResource PrimaryButton}" Margin="16,0,0,0"/>
                 </StackPanel>

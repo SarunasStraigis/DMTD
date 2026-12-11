@@ -30,6 +30,7 @@ public sealed class DmtdCaptureService : IDisposable
     private Task? _workerTask;
     private DmtdProcessor? _processor;
     private DmtdSettings? _settings;
+    private DmtdSettings? _effectiveSettings;
     private PhaseHistoryStore? _history;
 
     private int _blockSize = 192_000;
@@ -108,18 +109,15 @@ public sealed class DmtdCaptureService : IDisposable
 
         var activeFormat = _capture.WaveFormat;
         SampleRate = activeFormat.SampleRate;
-        if (settings.SampleRate != SampleRate)
-        {
-            settings.SampleRate = SampleRate;
-        }
-
-        var processor = CreateProcessor(settings);
+        var effectiveSettings = CreateEffectiveSettings(settings, SampleRate);
+        var processor = CreateProcessor(effectiveSettings);
         var queue = new BlockingCollection<(float[] Left, float[] Right)>(MaxQueuedBlocks);
         var cts = new CancellationTokenSource();
 
         lock (_stateLock)
         {
             _settings = settings;
+            _effectiveSettings = effectiveSettings;
             _history = history;
             _refFrequency = settings.RefFrequency;
             _enableHistoryLogging = history is not null && settings.EnableHistoryLogging;
@@ -152,6 +150,26 @@ public sealed class DmtdCaptureService : IDisposable
         return new CaptureStartResult(requestedSampleRate, SampleRate);
     }
 
+    private static DmtdSettings CreateEffectiveSettings(DmtdSettings source, int actualSampleRate) =>
+        new()
+        {
+            DeviceId = source.DeviceId,
+            SampleRate = actualSampleRate,
+            BlockDurationMs = source.BlockDurationMs,
+            BeatFrequency = source.BeatFrequency,
+            FreqEstimator = source.FreqEstimator,
+            FreqSource = source.FreqSource,
+            IqMinMag = source.IqMinMag,
+            IqWindow = source.IqWindow,
+            RefFrequency = source.RefFrequency,
+            HistoryRetentionDays = source.HistoryRetentionDays,
+            EnableHistoryLogging = source.EnableHistoryLogging,
+            PhaseContinuousAutoscale = source.PhaseContinuousAutoscale,
+            PhaseZeroOffsetRad = source.PhaseZeroOffsetRad,
+            PhaseZeroOffsetPs = source.PhaseZeroOffsetPs,
+            SavedUnwrapState = source.SavedUnwrapState
+        };
+
     private static DmtdProcessor CreateProcessor(DmtdSettings settings)
     {
         var processor = new DmtdProcessor(settings);
@@ -183,7 +201,7 @@ public sealed class DmtdCaptureService : IDisposable
                 return;
             }
 
-            _settings.SavedUnwrapState = _processor.ExportUnwrapState(_settings);
+            _settings.SavedUnwrapState = _processor.ExportUnwrapState(_effectiveSettings ?? _settings);
         }
     }
 
@@ -289,7 +307,7 @@ public sealed class DmtdCaptureService : IDisposable
                 _settings.PhaseZeroOffsetPs = offsetPs;
                 if (_processor is not null)
                 {
-                    _settings.SavedUnwrapState = _processor.ExportUnwrapState(_settings);
+                    _settings.SavedUnwrapState = _processor.ExportUnwrapState(_effectiveSettings ?? _settings);
                 }
             }
         }

@@ -243,21 +243,45 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
+    public bool PhaseContinuousAutoscale
+    {
+        get => _settings.PhaseContinuousAutoscale;
+        set
+        {
+            if (_settings.PhaseContinuousAutoscale == value)
+            {
+                return;
+            }
+
+            _settings.PhaseContinuousAutoscale = value;
+            OnPropertyChanged();
+            PersistSettings();
+        }
+    }
+
     public string BlockSizeDisplay =>
-        $"{_settings.ResolveBlockSize(EffectiveSampleRateHz):N0} samples @ {EffectiveSampleRateHz / 1000.0:F0} kHz";
+        $"{_settings.ResolveBlockSize(EffectiveSampleRateHz):N0} samples @ {SampleRateMismatchText.FormatKhz(EffectiveSampleRateHz)}";
 
     public double BeatFrequency
     {
         get => _settings.BeatFrequency;
         set
         {
-            if (Math.Abs(_settings.BeatFrequency - value) > double.Epsilon)
+            if (!double.IsFinite(value))
             {
-                _settings.BeatFrequency = value;
                 OnPropertyChanged();
+                return;
+            }
+
+            var clamped = Math.Clamp(value, 0.1, 100_000.0);
+            if (Math.Abs(_settings.BeatFrequency - clamped) > double.Epsilon)
+            {
+                _settings.BeatFrequency = clamped;
                 OnPropertyChanged(nameof(ExpansionFactorDisplay));
                 PersistSettings();
             }
+
+            OnPropertyChanged();
         }
     }
 
@@ -266,14 +290,22 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
         get => _settings.RefFrequency / 1_000_000.0;
         set
         {
-            var hz = value * 1_000_000.0;
+            if (!double.IsFinite(value))
+            {
+                OnPropertyChanged();
+                return;
+            }
+
+            var clampedMhz = Math.Clamp(value, 0.001, 100_000.0);
+            var hz = clampedMhz * 1_000_000.0;
             if (Math.Abs(_settings.RefFrequency - hz) > double.Epsilon)
             {
                 _settings.RefFrequency = hz;
-                OnPropertyChanged();
                 OnPropertyChanged(nameof(ExpansionFactorDisplay));
                 PersistSettings();
             }
+
+            OnPropertyChanged();
         }
     }
 
@@ -324,12 +356,20 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
         get => _settings.IqMinMag;
         set
         {
-            if (Math.Abs(_settings.IqMinMag - value) > double.Epsilon)
+            if (!double.IsFinite(value))
             {
-                _settings.IqMinMag = value;
                 OnPropertyChanged();
+                return;
+            }
+
+            var clamped = Math.Clamp(value, 0.0, 1.0);
+            if (Math.Abs(_settings.IqMinMag - clamped) > double.Epsilon)
+            {
+                _settings.IqMinMag = clamped;
                 PersistSettings();
             }
+
+            OnPropertyChanged();
         }
     }
 
@@ -338,14 +378,16 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
         get => _settings.HistoryRetentionDays;
         set
         {
-            if (_settings.HistoryRetentionDays != value)
+            var clamped = Math.Clamp(value, 1, 3650);
+            if (_settings.HistoryRetentionDays != clamped)
             {
-                _settings.HistoryRetentionDays = Math.Max(1, value);
-                OnPropertyChanged();
+                _settings.HistoryRetentionDays = clamped;
                 OnPropertyChanged(nameof(RetentionPeriodExportDescription));
                 PersistSettings();
                 RefreshLogExportRowCount();
             }
+
+            OnPropertyChanged();
         }
     }
 
@@ -384,9 +426,14 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
         get => _maWindow;
         set
         {
-            if (SetField(ref _maWindow, Math.Clamp(value, 2, 600)))
+            var clamped = Math.Clamp(value, 2, 600);
+            if (SetField(ref _maWindow, clamped))
             {
                 UpdateMetricDisplay();
+            }
+            else if (clamped != value)
+            {
+                OnPropertyChanged();
             }
         }
     }
@@ -660,6 +707,7 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
         {
             return new DmtdSnapshotData
             {
+                RefFrequencyHz = _settings.RefFrequency,
                 MaWindow = _maWindow,
                 PhaseZeroActive = PhaseZeroActive,
                 PhaseZeroOffsetPs = _settings.PhaseZeroOffsetPs
@@ -673,6 +721,7 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
             PhaseDiffPs = latest.PhaseDiffPs,
             PhaseDiffRad = latest.PhaseDiffRad,
             BeatFreqHz = latest.BeatFreq,
+            RefFrequencyHz = _settings.RefFrequency,
             MovingAveragePs = ComputeMovingAverage(phaseHistorySnapshot),
             StdDevPs = stats?.Std,
             MaWindow = _maWindow,
@@ -761,13 +810,8 @@ public sealed class DmtdViewModel : INotifyPropertyChanged, IDisposable
             IsCapturing = true;
             BeginLogSession();
             StatusText = SampleRateMismatchText.BuildCaptureStatus(true, result);
-            OnPropertyChanged(nameof(SelectedSampleRate));
             OnPropertyChanged(nameof(BlockSizeDisplay));
             NotifySampleRateWarningProperties();
-            if (result.HasMismatch)
-            {
-                PersistSettings();
-            }
 
             StartMetricsTimer();
             UpdateMetricDisplay();

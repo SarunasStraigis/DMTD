@@ -5,6 +5,7 @@ using ScottPlot;
 using ScottPlot.Plottables;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 
 namespace JitterMeasurement.Module.Views;
 
@@ -13,6 +14,9 @@ public partial class JitterView : UserControl
     private readonly MainViewModel _viewModel;
     private bool _timeInitialScaled;
     private bool _fftInitialScaled;
+    private bool _fftRightAxisScaled;
+    private PhaseDetectorCal? _lastScaledCalibration;
+    private bool _themeSubscribed;
     private ScottPlot.IYAxis? _fftRightAxis;
 
     public JitterView(MainViewModel viewModel)
@@ -23,39 +27,64 @@ public partial class JitterView : UserControl
         _viewModel.SnapshotUpdated += OnSnapshotUpdated;
         _viewModel.CaptureSessionStarted += ResetPlotScaling;
         _viewModel.FftViewRangeChanged += ResetFftScaling;
-        ThemeService.ThemeChanged += OnThemeChanged;
-        Unloaded += (_, _) => ThemeService.ThemeChanged -= OnThemeChanged;
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
 
         ConfigurePlots();
         UpdateAutoscaleButtonLabels();
     }
 
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (!_themeSubscribed)
+        {
+            ThemeService.ThemeChanged += OnThemeChanged;
+            _themeSubscribed = true;
+        }
+
+        ApplyThemeToPlots();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (_themeSubscribed)
+        {
+            ThemeService.ThemeChanged -= OnThemeChanged;
+            _themeSubscribed = false;
+        }
+    }
+
     private void OnThemeChanged(AppTheme theme)
     {
-        Dispatcher.Invoke(() =>
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, ApplyThemeToPlots);
+    }
+
+    private void ApplyThemeToPlots()
+    {
+        ApplyPlotChrome();
+        if (_viewModel.LatestSnapshot is not null)
         {
-            ApplyPlotChrome();
-            if (_viewModel.LatestSnapshot is not null)
-            {
-                UpdatePlots(_viewModel.LatestSnapshot);
-            }
-            else
-            {
-                TimePlot.Refresh();
-                FftPlot.Refresh();
-            }
-        });
+            UpdatePlots(_viewModel.LatestSnapshot);
+        }
+        else
+        {
+            TimePlot.Refresh();
+            FftPlot.Refresh();
+        }
     }
 
     private void ResetPlotScaling()
     {
         _timeInitialScaled = false;
         _fftInitialScaled = false;
+        _fftRightAxisScaled = false;
+        _lastScaledCalibration = null;
     }
 
     private void ResetFftScaling()
     {
         _fftInitialScaled = false;
+        _fftRightAxisScaled = false;
         if (_viewModel.LatestSnapshot is not null)
         {
             UpdateFftPlot(_viewModel.LatestSnapshot);
@@ -150,6 +179,11 @@ public partial class JitterView : UserControl
                 ApplyFftLimits(snapshot);
                 _fftInitialScaled = true;
             }
+            else if (_fftRightAxis is not null &&
+                     (!_fftRightAxisScaled || !ReferenceEquals(snapshot.Calibration, _lastScaledCalibration)))
+            {
+                ApplyFftRightAxisLimits(snapshot);
+            }
         }
 
         FftPlot.Refresh();
@@ -234,15 +268,24 @@ public partial class JitterView : UserControl
         FftPlot.Plot.Axes.SetLimitsX(0, xMax);
         FftPlot.Plot.Axes.SetLimitsY(yMin, yMax);
 
-        if (_fftRightAxis is not null)
+        ApplyFftRightAxisLimits(snapshot);
+    }
+
+    private void ApplyFftRightAxisLimits(AnalysisSnapshot snapshot)
+    {
+        if (_fftRightAxis is null)
         {
-            var (_, cumulativeJitterFs) = GetVisibleCumulativeJitter(snapshot);
-            if (cumulativeJitterFs.Length > 0)
-            {
-                var (rightMin, rightMax) = PlotScaleHelper.RangeWithPadding(cumulativeJitterFs);
-                _fftRightAxis.Min = rightMin;
-                _fftRightAxis.Max = rightMax;
-            }
+            return;
+        }
+
+        var (_, cumulativeJitterFs) = GetVisibleCumulativeJitter(snapshot);
+        if (cumulativeJitterFs.Length > 0)
+        {
+            var (rightMin, rightMax) = PlotScaleHelper.RangeWithPadding(cumulativeJitterFs);
+            _fftRightAxis.Min = rightMin;
+            _fftRightAxis.Max = rightMax;
+            _fftRightAxisScaled = true;
+            _lastScaledCalibration = snapshot.Calibration;
         }
     }
 
@@ -300,9 +343,9 @@ public partial class JitterView : UserControl
     private static void UpdateAutoscaleButton(Button button, bool enabled)
     {
         button.Content = AutoscaleButtonLabel(enabled);
-        button.BorderBrush = enabled
-            ? (System.Windows.Media.Brush)Application.Current.FindResource("AccentBrush")
-            : (System.Windows.Media.Brush)Application.Current.FindResource("SurfaceBorderBrush");
+        button.SetResourceReference(
+            Control.BorderBrushProperty,
+            enabled ? "AccentBrush" : "SurfaceBorderBrush");
     }
 
     private static string AutoscaleButtonLabel(bool enabled) =>

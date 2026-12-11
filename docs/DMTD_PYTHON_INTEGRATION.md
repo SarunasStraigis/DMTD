@@ -66,6 +66,7 @@ DMTD `data` fields (JSON uses **camelCase**):
 | `phaseDiffPs` | number \| null | **Main output:** differential phase in picoseconds (after phase-zero offset, wrapped to one cycle at ref frequency). Uses IF convention φ_IF,B − φ_IF,A, which equals RF phase φ_RF,A − φ_RF,B under high-side LO injection (f_LO > f_RF) |
 | `phaseDiffRad` | number \| null | Same phase in radians, principal value (−π, π] |
 | `beatFreqHz` | number \| null | Estimated beat frequency (Hz) for this block |
+| `refFrequencyHz` | number | Reference frequency used for rad ↔ ps scaling (Hz) |
 | `movingAveragePs` | number \| null | Session moving average of `phaseDiffPs` history |
 | `stdDevPs` | number \| null | Session standard deviation (ps) |
 | `maWindow` | int | Moving-average window size (points) |
@@ -93,7 +94,7 @@ delay_seconds = phase_diff_ps * 1e-12
 # equivalently: phase_diff_rad / (2 * math.pi * f_ref_hz)
 ```
 
-Use the same `f_ref_hz` as in `%AppData%\PhaseLab\Dmtd\settings.json` (`refFrequency`). The API does not return `refFrequency` in the snapshot; read it once from config or hard-code your lab value.
+The snapshot also includes `refFrequencyHz`, matching `%AppData%\PhaseLab\Dmtd\settings.json` (`refFrequency`).
 
 **Beat frequency** (`beatFreqHz`) is the down-converted tone used for IQ demodulation; expansion to ref-frequency phase is already applied in `phaseDiffPs`.
 

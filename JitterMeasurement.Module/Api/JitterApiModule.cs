@@ -1,9 +1,6 @@
-using JitterMeasurement.Core.Models;
-using JitterMeasurement.Module.Services;
 using JitterMeasurement.Module.ViewModels;
 using PhaseLab.Api;
-using System.Windows;
-using System.Windows.Threading;
+using PhaseLab.UI;
 
 namespace JitterMeasurement.Module.Api;
 
@@ -17,6 +14,7 @@ public sealed class JitterApiModule : IMeasurementApiModule
 
     public string Id => "jitter";
     public string DisplayName => "Jitter Measurement";
+    public Type? SnapshotDataType => typeof(JitterSnapshotData);
 
     public ModuleInfoDto GetInfo() => OnUi(() => new ModuleInfoDto
     {
@@ -145,19 +143,7 @@ public sealed class JitterApiModule : IMeasurementApiModule
         };
     }
 
-    private static T OnUi<T>(Func<T> action)
-    {
-        var dispatcher = Application.Current?.Dispatcher
-            ?? throw new ModuleApiException("UI thread is not available.", 503);
+    private static T OnUi<T>(Func<T> action) => UiDispatcher.Invoke(action);
 
-        return dispatcher.CheckAccess()
-            ? action()
-            : dispatcher.Invoke(action, DispatcherPriority.Send);
-    }
-
-    private static void OnUi(Action action) => OnUi(() =>
-    {
-        action();
-        return true;
-    });
+    private static void OnUi(Action action) => UiDispatcher.Invoke(action);
 }

@@ -22,11 +22,13 @@ public partial class DmtdView : UserControl
     private readonly List<double> _phasePs = new();
     private readonly List<double> _phaseMa = new();
     private readonly ConcurrentQueue<LivePoint> _pendingPoints = new();
+    private readonly DispatcherTimer _channelPlotTimer;
     private LivePoint? _latestPoint;
     private double _sessionStart;
     private int _uiRefreshScheduled;
+    private bool _phaseInitialScaled;
+    private bool _themeSubscribed;
     private DateTime _lastPhasePlotRefresh = DateTime.MinValue;
-    private DateTime _lastChannelPlotRefresh = DateTime.MinValue;
 
     public DmtdView(DmtdViewModel viewModel)
     {
@@ -34,19 +36,72 @@ public partial class DmtdView : UserControl
         _viewModel = viewModel;
         DataContext = viewModel;
 
+        _channelPlotTimer = new DispatcherTimer(
+            PlotRefreshInterval,
+            DispatcherPriority.Background,
+            (_, _) =>
+            {
+                if (_viewModel.IsCapturing)
+                {
+                    UpdateChannelPlot();
+                }
+            },
+            Dispatcher);
+
         ConfigurePlots();
+        UpdatePhaseAutoscaleButton();
         _viewModel.LivePointReceived += OnLivePoint;
         _viewModel.PhaseSessionReset += () => Dispatcher.BeginInvoke(DispatcherPriority.Background, OnPhaseSessionReset);
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
-        ThemeService.ThemeChanged += OnThemeChanged;
-        Unloaded += (_, _) => ThemeService.ThemeChanged -= OnThemeChanged;
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (!_themeSubscribed)
+        {
+            ThemeService.ThemeChanged += OnThemeChanged;
+            _themeSubscribed = true;
+        }
+
+        ApplyThemeToPlots();
+        SyncChannelPlotTimer();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (_themeSubscribed)
+        {
+            ThemeService.ThemeChanged -= OnThemeChanged;
+            _themeSubscribed = false;
+        }
+
+        _channelPlotTimer.Stop();
+    }
+
+    private void SyncChannelPlotTimer()
+    {
+        if (IsLoaded && _viewModel.IsCapturing)
+        {
+            if (!_channelPlotTimer.IsEnabled)
+            {
+                _channelPlotTimer.Start();
+            }
+        }
+        else if (_channelPlotTimer.IsEnabled)
+        {
+            _channelPlotTimer.Stop();
+        }
     }
 
     private void ConfigurePlots()
     {
+        PhasePlot.Plot.Axes.ContinuouslyAutoscale = false;
         PhasePlot.Plot.Axes.Bottom.Label.Text = "Time (s)";
         PhasePlot.Plot.Axes.Left.Label.Text = "Δt (ps)";
 
+        ChannelPlot.Plot.Axes.ContinuouslyAutoscale = false;
         ChannelPlot.Plot.Axes.Bottom.Label.Text = "Time (s)";
         ChannelPlot.Plot.Axes.Left.Label.Text = "Amplitude";
 
@@ -54,7 +109,21 @@ public partial class DmtdView : UserControl
     }
 
     private void OnThemeChanged(AppTheme theme) =>
-        Dispatcher.BeginInvoke(DispatcherPriority.Background, ApplyPlotChrome);
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, ApplyThemeToPlots);
+
+    private void ApplyThemeToPlots()
+    {
+        ApplyPlotChrome();
+        if (_phaseTimes.Count > 0)
+        {
+            UpdatePhasePlot();
+        }
+
+        if (_viewModel.IsCapturing)
+        {
+            UpdateChannelPlot();
+        }
+    }
 
     private void ApplyPlotChrome()
     {
@@ -107,14 +176,6 @@ public partial class DmtdView : UserControl
             ScheduleUiRefresh();
         }
 
-        if (_viewModel.IsCapturing &&
-            _latestPoint is not null &&
-            now - _lastChannelPlotRefresh >= PlotRefreshInterval)
-        {
-            UpdateChannelPlot();
-            _lastChannelPlotRefresh = now;
-        }
-
         if (!_pendingPoints.IsEmpty)
         {
             ScheduleUiRefresh();
@@ -154,8 +215,8 @@ public partial class DmtdView : UserControl
         _phaseMa.Clear();
         _sessionStart = 0;
         _latestPoint = null;
+        _phaseInitialScaled = false;
         _lastPhasePlotRefresh = DateTime.MinValue;
-        _lastChannelPlotRefresh = DateTime.MinValue;
         UpdatePhasePlot();
     }
 
@@ -169,6 +230,35 @@ public partial class DmtdView : UserControl
                 UpdatePhasePlot();
             });
         }
+        else if (e.PropertyName == nameof(DmtdViewModel.IsCapturing))
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, SyncChannelPlotTimer);
+        }
+        else if (e.PropertyName == nameof(DmtdViewModel.PhaseContinuousAutoscale))
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, UpdatePhaseAutoscaleButton);
+        }
+    }
+
+    private void PhaseAutoscaleButton_Click(object sender, RoutedEventArgs e)
+    {
+        _viewModel.PhaseContinuousAutoscale = !_viewModel.PhaseContinuousAutoscale;
+        if (_viewModel.PhaseContinuousAutoscale && _phaseTimes.Count > 0)
+        {
+            ApplyPhaseLimits();
+            PhasePlot.Refresh();
+        }
+
+        UpdatePhaseAutoscaleButton();
+    }
+
+    private void UpdatePhaseAutoscaleButton()
+    {
+        var enabled = _viewModel.PhaseContinuousAutoscale;
+        PhaseAutoscaleButton.Content = enabled ? "Auto: On" : "Auto: Off";
+        PhaseAutoscaleButton.SetResourceReference(
+            Control.BorderBrushProperty,
+            enabled ? "AccentBrush" : "SurfaceBorderBrush");
     }
 
     private void SidePanelTabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -228,10 +318,32 @@ public partial class DmtdView : UserControl
 
         PlotThemeHelper.ApplyLegend(PhasePlot.Plot);
 
-        var (yMin, yMax) = PlotScaleHelper.RangeWithPadding(_phasePs.ToArray());
-        PhasePlot.Plot.Axes.SetLimitsX(_phaseTimes[0], _phaseTimes[^1]);
-        PhasePlot.Plot.Axes.SetLimitsY(yMin, yMax);
+        if (_viewModel.PhaseContinuousAutoscale || !_phaseInitialScaled)
+        {
+            ApplyPhaseLimits();
+            _phaseInitialScaled = true;
+        }
+
         PhasePlot.Refresh();
+    }
+
+    private void ApplyPhaseLimits()
+    {
+        if (_phaseTimes.Count == 0)
+        {
+            return;
+        }
+
+        var (yMin, yMax) = PlotScaleHelper.RangeWithPadding(_phasePs.ToArray());
+        var xMin = _phaseTimes[0];
+        var xMax = _phaseTimes[^1];
+        if (Math.Abs(xMax - xMin) < 1e-6)
+        {
+            xMax = xMin + 1.0;
+        }
+
+        PhasePlot.Plot.Axes.SetLimitsX(xMin, xMax);
+        PhasePlot.Plot.Axes.SetLimitsY(yMin, yMax);
     }
 
     private void UpdateChannelPlot()

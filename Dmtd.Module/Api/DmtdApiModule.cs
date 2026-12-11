@@ -1,8 +1,6 @@
-using Dmtd.Module.Services;
 using Dmtd.Module.ViewModels;
 using PhaseLab.Api;
-using System.Windows;
-using System.Windows.Threading;
+using PhaseLab.UI;
 
 namespace Dmtd.Module.Api;
 
@@ -21,6 +19,7 @@ public sealed class DmtdApiModule : IMeasurementApiModule
 
     public string Id => "dmtd";
     public string DisplayName => "DMTD Phase Analyser";
+    public Type? SnapshotDataType => typeof(DmtdSnapshotData);
 
     public ModuleInfoDto GetInfo() => OnUi(() => new ModuleInfoDto
     {
@@ -66,7 +65,8 @@ public sealed class DmtdApiModule : IMeasurementApiModule
 
     public void RefreshDevices() => OnUi(() => _viewModel.RefreshInputDevicesCommand.Execute(null));
 
-    public Task StartCaptureAsync(CaptureRequestDto? request, CancellationToken cancellationToken = default) => OnUiAsync(async () =>
+    public Task StartCaptureAsync(CaptureRequestDto? request, CancellationToken cancellationToken = default) =>
+        UiDispatcher.InvokeAsync(async () =>
     {
         if (request?.DeviceId is not null)
         {
@@ -103,7 +103,7 @@ public sealed class DmtdApiModule : IMeasurementApiModule
                 : _viewModel.StatusText;
             throw new ModuleApiException(detail, 409);
         }
-    });
+    }, cancellationToken: cancellationToken);
 
     public void StopCapture() => OnUi(() =>
     {
@@ -170,29 +170,7 @@ public sealed class DmtdApiModule : IMeasurementApiModule
         };
     }
 
-    private static T OnUi<T>(Func<T> action)
-    {
-        var dispatcher = Application.Current?.Dispatcher
-            ?? throw new ModuleApiException("UI thread is not available.", 503);
+    private static T OnUi<T>(Func<T> action) => UiDispatcher.Invoke(action);
 
-        return dispatcher.CheckAccess()
-            ? action()
-            : dispatcher.Invoke(action, DispatcherPriority.Send);
-    }
-
-    private static void OnUi(Action action) => OnUi(() =>
-    {
-        action();
-        return true;
-    });
-
-    private static Task OnUiAsync(Func<Task> action)
-    {
-        var dispatcher = Application.Current?.Dispatcher
-            ?? throw new ModuleApiException("UI thread is not available.", 503);
-
-        return dispatcher.CheckAccess()
-            ? action()
-            : dispatcher.InvokeAsync(action, DispatcherPriority.Send).Task.Unwrap();
-    }
+    private static void OnUi(Action action) => UiDispatcher.Invoke(action);
 }

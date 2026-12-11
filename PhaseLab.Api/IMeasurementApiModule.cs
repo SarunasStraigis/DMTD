@@ -4,6 +4,7 @@ public interface IMeasurementApiModule
 {
     string Id { get; }
     string DisplayName { get; }
+    Type? SnapshotDataType => null;
 
     ModuleInfoDto GetInfo();
     ModuleStatusDto GetStatus();

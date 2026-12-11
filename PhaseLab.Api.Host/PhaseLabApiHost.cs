@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.OpenApi.Models;
 using PhaseLab.Api;
+using Swashbuckle.AspNetCore.SwaggerGen;
 
 namespace PhaseLab.Api.Host;
 
@@ -38,6 +39,7 @@ public sealed class PhaseLabApiHost : IAsyncDisposable
                 Version = "v1",
                 Description = "Localhost REST API for PhaseLab measurement modules."
             });
+            swagger.DocumentFilter<SnapshotSchemaDocumentFilter>(registry);
         });
 
         var app = builder.Build();
@@ -49,8 +51,26 @@ public sealed class PhaseLabApiHost : IAsyncDisposable
             }
             catch (ModuleApiException ex)
             {
-                context.Response.StatusCode = ex.StatusCode;
-                await context.Response.WriteAsJsonAsync(new { detail = ex.Message });
+                if (!context.Response.HasStarted)
+                {
+                    context.Response.StatusCode = ex.StatusCode;
+                    await context.Response.WriteAsJsonAsync(new { detail = ex.Message });
+                }
+            }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+            {
+                if (!context.Response.HasStarted)
+                {
+                    context.Response.StatusCode = 499;
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!context.Response.HasStarted)
+                {
+                    context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+                    await context.Response.WriteAsJsonAsync(new { detail = ex.Message });
+                }
             }
         });
         MapRoutes(app);
@@ -96,31 +116,37 @@ public sealed class PhaseLabApiHost : IAsyncDisposable
                 ApiVersion = "v1",
                 ModuleIds = registry.Modules.Select(m => m.Id).ToList()
             }))
+            .Produces<AppInfoDto>(StatusCodes.Status200OK)
             .WithName("GetAppInfo")
             .WithTags("App");
 
         app.MapGet("/api/modules", (IModuleApiRegistry registry) =>
             Results.Ok(registry.Modules.Select(m => m.GetInfo()).ToList()))
+            .Produces<IReadOnlyList<ModuleInfoDto>>(StatusCodes.Status200OK)
             .WithName("ListModules")
             .WithTags("Modules");
 
         app.MapGet("/api/modules/{moduleId}", (string moduleId, IModuleApiRegistry registry) =>
             Results.Ok(registry.GetRequired(moduleId).GetInfo()))
+            .Produces<ModuleInfoDto>(StatusCodes.Status200OK)
             .WithName("GetModule")
             .WithTags("Modules");
 
         app.MapGet("/api/modules/{moduleId}/status", (string moduleId, IModuleApiRegistry registry) =>
             Results.Ok(registry.GetRequired(moduleId).GetStatus()))
+            .Produces<ModuleStatusDto>(StatusCodes.Status200OK)
             .WithName("GetModuleStatus")
             .WithTags("Modules");
 
         app.MapGet("/api/modules/{moduleId}/snapshot", (string moduleId, IModuleApiRegistry registry) =>
             Results.Ok(registry.GetRequired(moduleId).GetSnapshot()))
+            .Produces<ModuleSnapshotDto>(StatusCodes.Status200OK)
             .WithName("GetModuleSnapshot")
             .WithTags("Modules");
 
         app.MapGet("/api/modules/{moduleId}/devices", (string moduleId, IModuleApiRegistry registry) =>
             Results.Ok(registry.GetRequired(moduleId).ListDevices()))
+            .Produces<IReadOnlyList<AudioDeviceDto>>(StatusCodes.Status200OK)
             .WithName("ListModuleDevices")
             .WithTags("Devices");
 
@@ -129,6 +155,7 @@ public sealed class PhaseLabApiHost : IAsyncDisposable
             registry.GetRequired(moduleId).RefreshDevices();
             return Results.Ok(new ActionResultDto { Status = "refreshed" });
         })
+            .Produces<ActionResultDto>(StatusCodes.Status200OK)
             .WithName("RefreshModuleDevices")
             .WithTags("Devices");
 
@@ -138,9 +165,26 @@ public sealed class PhaseLabApiHost : IAsyncDisposable
             [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] CaptureRequestDto? request,
             CancellationToken cancellationToken) =>
         {
-            await registry.GetRequired(moduleId).StartCaptureAsync(request, cancellationToken);
+            var target = registry.GetRequired(moduleId);
+            foreach (var other in registry.Modules)
+            {
+                if (string.Equals(other.Id, target.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (other.GetStatus().Capturing)
+                {
+                    throw new ModuleApiException(
+                        $"Cannot start '{target.Id}' capture while '{other.Id}' capture is running. Stop '{other.Id}' first.",
+                        409);
+                }
+            }
+
+            await target.StartCaptureAsync(request, cancellationToken);
             return Results.Ok(new ActionResultDto { Status = "started" });
         })
+            .Produces<ActionResultDto>(StatusCodes.Status200OK)
             .WithName("StartCapture")
             .WithTags("Capture");
 
@@ -149,6 +193,7 @@ public sealed class PhaseLabApiHost : IAsyncDisposable
             registry.GetRequired(moduleId).StopCapture();
             return Results.Ok(new ActionResultDto { Status = "stopped" });
         })
+            .Produces<ActionResultDto>(StatusCodes.Status200OK)
             .WithName("StopCapture")
             .WithTags("Capture");
 
@@ -160,6 +205,7 @@ public sealed class PhaseLabApiHost : IAsyncDisposable
             var result = registry.GetRequired(moduleId).ExecuteAction(actionId);
             return Results.Ok(result);
         })
+            .Produces<ActionResultDto>(StatusCodes.Status200OK)
             .WithName("ExecuteModuleAction")
             .WithTags("Actions");
     }
@@ -168,4 +214,42 @@ public sealed class PhaseLabApiHost : IAsyncDisposable
 public sealed class PhaseLabApiOptions
 {
     public int Port { get; init; } = 8787;
+}
+
+internal sealed class SnapshotSchemaDocumentFilter : IDocumentFilter
+{
+    private readonly IModuleApiRegistry _registry;
+
+    public SnapshotSchemaDocumentFilter(IModuleApiRegistry registry) => _registry = registry;
+
+    public void Apply(OpenApiDocument swaggerDoc, DocumentFilterContext context)
+    {
+        var dataSchemas = new List<OpenApiSchema>();
+        foreach (var module in _registry.Modules)
+        {
+            if (module.SnapshotDataType is null)
+            {
+                continue;
+            }
+
+            var schema = context.SchemaGenerator.GenerateSchema(module.SnapshotDataType, context.SchemaRepository);
+            dataSchemas.Add(schema);
+        }
+
+        if (dataSchemas.Count == 0)
+        {
+            return;
+        }
+
+        if (context.SchemaRepository.Schemas.TryGetValue(nameof(ModuleSnapshotDto), out var snapshotSchema) &&
+            snapshotSchema.Properties.TryGetValue("data", out _))
+        {
+            snapshotSchema.Properties["data"] = new OpenApiSchema
+            {
+                OneOf = dataSchemas,
+                Nullable = true,
+                Description = "Module-specific snapshot payload."
+            };
+        }
+    }
 }

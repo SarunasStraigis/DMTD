@@ -112,31 +112,21 @@ Review notes from full codebase inspection (`PhaseLab.slnx`, v1.0.9). Check off 
 
 ## 4. UI / UX & REST API
 
-- [ ] **Theme switching breaks after switching modules**
-  - **Where:** [DmtdView.xaml.cs](Dmtd.Module/Views/DmtdView.xaml.cs#L40-L41), [JitterView.xaml.cs](JitterMeasurement.Module/Views/JitterView.xaml.cs#L26-L27), [JitterView.xaml.cs](JitterMeasurement.Module/Views/JitterView.xaml.cs#L306-L312)
-  - **Cause:** Both views unsubscribe `ThemeService.ThemeChanged` in `Unloaded` without re-subscribing in `Loaded`, even though views are cached singletons. `UpdateAutoscaleButton` also uses static `FindResource` instead of `SetResourceReference`.
-  - **Fix:** Subscribe on `Loaded` / unsubscribe on `Unloaded` (and re-apply theme on `Loaded`), and use `SetResourceReference` for dynamic theme brushes.
+- [x] **Theme switching breaks after switching modules**
+  - **Where:** [DmtdView.xaml.cs](Dmtd.Module/Views/DmtdView.xaml.cs), [JitterView.xaml.cs](JitterMeasurement.Module/Views/JitterView.xaml.cs)
+  - **Resolution:** Moved `ThemeService.ThemeChanged` subscription to `Loaded` / `Unloaded` (re-applying plot chrome + series colors on load/theme change) in both views, and switched autoscale button border styling to `SetResourceReference`.
 
-- [ ] **Unvalidated numeric TextBoxes with `UpdateSourceTrigger=PropertyChanged`**
-  - **Where:** [DmtdView.xaml](Dmtd.Module/Views/DmtdView.xaml#L197-L265), [JitterView.xaml](JitterMeasurement.Module/Views/JitterView.xaml#L66-L88)
-  - **Cause:** Direct `double`/`int` bindings on every keystroke reject intermediate text (`"90."`, `"1e-4"`), allow `0`/negative values (producing `∞`/`NaN` in `ExpansionFactor` / `PsPerRad`), and write `settings.json` on every keystroke.
-  - **Fix:** Use `LostFocus` (or validated string backing properties like `BlockDurationMsText`), enforce valid positive ranges, and guard `ExpansionFactor` / `PsPerRad` against `<= 0`.
+- [x] **Unvalidated numeric TextBoxes with `UpdateSourceTrigger=PropertyChanged`**
+  - **Where:** [DmtdView.xaml](Dmtd.Module/Views/DmtdView.xaml), [JitterView.xaml](JitterMeasurement.Module/Views/JitterView.xaml), [DmtdViewModel.cs](Dmtd.Module/ViewModels/DmtdViewModel.cs), [MainViewModel.cs](JitterMeasurement.Module/ViewModels/MainViewModel.cs)
+  - **Resolution:** Switched numeric TextBoxes to `UpdateSourceTrigger=LostFocus` across both views, added finite-value guards and range clamping in all ViewModel setters (with `OnPropertyChanged()` snapback when clamped), and stopped persisting `settings.json` on every keystroke.
 
-- [ ] **Minor UI & plot issues**
-  - **Where:**
-    - [DmtdView.xaml.cs](Dmtd.Module/Views/DmtdView.xaml.cs#L210-L272): `PhasePlot` resets zoom every block (no Autoscale toggle), and `ChannelPlot` only refreshes on block completion instead of smoothly.
-    - [JitterView.xaml.cs](JitterMeasurement.Module/Views/JitterView.xaml.cs#L154-L158): Right axis (`CumulativeJitterFs`) isn't autoscaled after calibrating if initial scaling already happened before calibration.
-    - [WasapiCaptureFormat.cs](PhaseLab.UI/WasapiCaptureFormat.cs#L52-L70) & [DmtdViewModel.cs](Dmtd.Module/ViewModels/DmtdViewModel.cs#L241): Formats `44100 Hz` as `"44 kHz"` (`:F0`).
-    - [DmtdCaptureService.cs](Dmtd.Module/Services/DmtdCaptureService.cs#L89-L92) & [DmtdViewModel.cs](Dmtd.Module/ViewModels/DmtdViewModel.cs#L746-L749): Capturing on a mismatched rate overwrites and persists `settings.SampleRate`, losing the user's configured rate and clearing the mismatch indicator.
-    - [UpdateService.cs](PhaseLab.Shell/Services/UpdateService.cs#L61-L64): Silently swallows errors if download/install fails after the user clicks Yes.
+- [x] **Minor UI & plot issues**
+  - **Where:** [DmtdView.xaml](Dmtd.Module/Views/DmtdView.xaml), [DmtdView.xaml.cs](Dmtd.Module/Views/DmtdView.xaml.cs), [JitterView.xaml.cs](JitterMeasurement.Module/Views/JitterView.xaml.cs), [WasapiCaptureFormat.cs](PhaseLab.UI/WasapiCaptureFormat.cs), [DmtdCaptureService.cs](Dmtd.Module/Services/DmtdCaptureService.cs), [DmtdViewModel.cs](Dmtd.Module/ViewModels/DmtdViewModel.cs), [MainViewModel.cs](JitterMeasurement.Module/ViewModels/MainViewModel.cs), [UpdateService.cs](PhaseLab.Shell/Services/UpdateService.cs)
+  - **Resolution:** Added DMTD `PhaseAutoscaleButton` (persisted `PhaseContinuousAutoscale`) and a 10 Hz `DispatcherTimer` for smooth `ChannelPlot` updates while capturing; fixed `JitterView` right-axis autoscaling after calibration; added `SampleRateMismatchText.FormatKhz` (`44.1 kHz`, `88.2 kHz`, `176.4 kHz`); preserved the user's requested `settings.SampleRate` on mismatch instead of overwriting it; and surfaced a warning dialog in `UpdateService` when user-approved downloads/installs fail.
 
-- [ ] **REST API robustness & schema gaps**
-  - **Where:** [PhaseLabApiHost.cs](PhaseLab.Api.Host/PhaseLabApiHost.cs#L43-L54), [DmtdApiModule.cs](Dmtd.Module/Api/DmtdApiModule.cs#L170-L178), [JitterApiModule.cs](JitterMeasurement.Module/Api/JitterApiModule.cs#L145-L153), [ApiDtos.cs](PhaseLab.Api/Dtos/ApiDtos.cs#L28-L35), [DmtdSnapshotData.cs](Dmtd.Module/Api/DmtdSnapshotData.cs)
-  - **Issues:**
-    - `Dispatcher.Invoke(..., DispatcherPriority.Send)` has no timeout, so open modal dialogs stall HTTP calls indefinitely.
-    - Middleware only catches `ModuleApiException`; other exceptions return unhandled 500s.
-    - API can start both `dmtd` and `jitter` capture simultaneously on the same audio device, bypassing Shell mode exclusivity.
-    - `ModuleSnapshotDto.Data` is typed `object?` (no OpenAPI schema for metrics), and DMTD snapshot omits `refFrequency` (forcing external scripts to parse `settings.json`).
+- [x] **REST API robustness & schema gaps**
+  - **Where:** [UiDispatcher.cs](PhaseLab.UI/UiDispatcher.cs), [PhaseLabApiHost.cs](PhaseLab.Api.Host/PhaseLabApiHost.cs), [IMeasurementApiModule.cs](PhaseLab.Api/IMeasurementApiModule.cs), [DmtdSnapshotData.cs](Dmtd.Module/Api/DmtdSnapshotData.cs), [DmtdApiModule.cs](Dmtd.Module/Api/DmtdApiModule.cs), [JitterApiModule.cs](JitterMeasurement.Module/Api/JitterApiModule.cs), [docs/API.md](docs/API.md), [docs/DMTD_PYTHON_INTEGRATION.md](docs/DMTD_PYTHON_INTEGRATION.md)
+  - **Resolution:** Extracted shared timeout-protected `UiDispatcher` (5 s / 15 s timeouts returning 503 if a modal dialog blocks the UI thread), added structured 500 JSON + 499 cancellation handling in `PhaseLabApiHost`, enforced cross-module capture exclusivity (409 if another module is already capturing), exposed `refFrequencyHz` in `DmtdSnapshotData`, and added `.Produces<T>()` + `SnapshotSchemaDocumentFilter` (`oneOf`) so `/openapi/v1.json` documents typed module snapshot payloads.
 
 ---
 
@@ -154,7 +144,7 @@ Review notes from full codebase inspection (`PhaseLab.slnx`, v1.0.9). Check off 
   - **Where:** [AppDataPaths.cs](Dmtd.Core/AppDataPaths.cs), [Dmtd.Module/](Dmtd.Module/), [JitterMeasurement.Module/](JitterMeasurement.Module/), [.gitignore](.gitignore)
   - **Issues:**
     - `AppDataPaths` lives in `Dmtd.Core` despite defining Shell/Jitter paths (while Shell and Jitter duplicate those paths).
-    - Duplicated `AudioDeviceInfo`, `RelayCommand`, `OnUi` dispatcher helper, and WASAPI device enumeration/capture across modules, with inconsistent sample-rate lists (`44.1/48/96/192` vs `44.1/48/88.2/96/176.4/192 kHz`).
+    - Duplicated `AudioDeviceInfo`, `RelayCommand`, and WASAPI device enumeration/capture across modules, with inconsistent sample-rate lists (`44.1/48/96/192` vs `44.1/48/88.2/96/176.4/192 kHz`). *(Consolidated `OnUi` into `PhaseLab.UI.UiDispatcher` in Section 4.)*
     - Unused dead code (`AudioDeviceEnumerator.GetOutputDevices`, `CalibrationService.Calibrate`, `SignalProcessor.DecimateForDisplay`, `WasapiCaptureFormat.IsSharedFormatSupported`). *(Removed `DmtdCaptureService.ApplySettings`, `_processorConfig`, `_lastSlipK`, `_lastSlipStepRad`, and `JitterView.DisposeViewModel` in Section 3.)*
     - `SkiaSharp.Views.WPF 3.119.0` triggers `NU1701` warnings on `net8.0-windows`, and `.gitignore` is missing Python rules (`__pycache__/`, `*.pyc`).
 

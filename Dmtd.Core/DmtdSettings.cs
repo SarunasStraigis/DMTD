@@ -13,6 +13,7 @@ public sealed class DmtdSettings
     public double RefFrequency { get; set; } = 90_000_000;
     public int HistoryRetentionDays { get; set; } = 30;
     public bool EnableHistoryLogging { get; set; } = true;
+    public bool PhaseContinuousAutoscale { get; set; } = true;
     public double PhaseZeroOffsetRad { get; set; }
     public double PhaseZeroOffsetPs { get; set; }
     public DspUnwrapState? SavedUnwrapState { get; set; }

@@ -68,7 +68,16 @@
                 </Grid.RowDefinitions>
 
                 <Border Grid.Row="0" Style="{StaticResource CardBorder}" Margin="0,0,0,8" Padding="12,12,12,8">
-                    <ScottPlot:WpfPlot x:Name="PhasePlot"/>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <Button x:Name="PhaseAutoscaleButton" Grid.Row="0" Style="{StaticResource PlotOverlayToggleButton}"
+                                Content="Auto: On" Click="PhaseAutoscaleButton_Click"
+                                HorizontalAlignment="Right" Margin="0,0,0,8"/>
+                        <ScottPlot:WpfPlot x:Name="PhasePlot" Grid.Row="1"/>
+                    </Grid>
                 </Border>
 
                 <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
@@ -143,7 +152,7 @@
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBlock Text="Window" Style="{StaticResource LabelTextBlock}" Margin="0,0,6,0"/>
                                         <TextBox Width="52" Style="{StaticResource StyledTextBox}"
-                                                 Text="{Binding MaWindow, UpdateSourceTrigger=PropertyChanged}"/>
+                                                 Text="{Binding MaWindow, UpdateSourceTrigger=LostFocus}"/>
                                     </StackPanel>
                                 </Grid>
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,20">
@@ -195,12 +204,12 @@
                                     <StackPanel Margin="0,0,0,8">
                                         <TextBlock Text="Beat frequency (Hz)" Style="{StaticResource LabelTextBlock}"/>
                                         <TextBox Style="{StaticResource StyledTextBox}"
-                                                 Text="{Binding BeatFrequency, UpdateSourceTrigger=PropertyChanged}"/>
+                                                 Text="{Binding BeatFrequency, UpdateSourceTrigger=LostFocus}"/>
                                     </StackPanel>
                                     <StackPanel Margin="0,0,0,8">
                                         <TextBlock Text="Ref frequency (MHz)" Style="{StaticResource LabelTextBlock}"/>
                                         <TextBox Style="{StaticResource StyledTextBox}"
-                                                 Text="{Binding RefFrequencyMhz, UpdateSourceTrigger=PropertyChanged}"/>
+                                                 Text="{Binding RefFrequencyMhz, UpdateSourceTrigger=LostFocus}"/>
                                     </StackPanel>
                                     <StackPanel Margin="0,0,0,8">
                                         <TextBlock Text="Block duration (ms)" Style="{StaticResource LabelTextBlock}"/>
@@ -241,7 +250,7 @@
                                     <StackPanel Margin="0,0,0,8">
                                         <TextBlock Text="IQ min magnitude" Style="{StaticResource LabelTextBlock}"/>
                                         <TextBox Style="{StaticResource StyledTextBox}"
-                                                 Text="{Binding IqMinMag, UpdateSourceTrigger=PropertyChanged}"/>
+                                                 Text="{Binding IqMinMag, UpdateSourceTrigger=LostFocus}"/>
                                     </StackPanel>
                                 </UniformGrid>
                             </StackPanel>
@@ -262,7 +271,7 @@
                                 <StackPanel Margin="0,0,0,16">
                                     <TextBlock Text="History retention (days)" Style="{StaticResource LabelTextBlock}"/>
                                     <TextBox Style="{StaticResource StyledTextBox}"
-                                             Text="{Binding HistoryRetentionDays, UpdateSourceTrigger=PropertyChanged}"/>
+                                             Text="{Binding HistoryRetentionDays, UpdateSourceTrigger=LostFocus}"/>
                                     <TextBlock Text="Older rows are removed when capture starts."
                                                FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0"/>
                                 </StackPanel>

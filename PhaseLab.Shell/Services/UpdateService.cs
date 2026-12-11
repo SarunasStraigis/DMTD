@@ -47,11 +47,20 @@ public static class UpdateService
             {
                 await updateManager.DownloadUpdatesAsync(update, progress =>
                 {
-                    progressWindow.Dispatcher.Invoke(() => progressWindow.SetProgress(progress));
+                    progressWindow.Dispatcher.BeginInvoke(() => progressWindow.SetProgress(progress));
                 });
 
                 progressWindow.SetInstalling();
                 updateManager.ApplyUpdatesAndRestart(update);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    owner,
+                    $"Could not download or install PhaseLab {version}.\n\n{ex.Message}",
+                    "Update failed",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
             }
             finally
             {

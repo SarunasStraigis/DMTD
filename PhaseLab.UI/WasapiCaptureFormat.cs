@@ -1,3 +1,4 @@
+using System.Globalization;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
@@ -47,9 +48,12 @@ public static class WasapiCaptureFormat
 
 public static class SampleRateMismatchText
 {
+    public static string FormatKhz(int sampleRateHz) =>
+        $"{(sampleRateHz / 1000.0).ToString("0.#", CultureInfo.InvariantCulture)} kHz";
+
     public static string BuildToolTip(int selectedHz, int deviceMixHz) =>
         $"Sample rate mismatch.\n\n" +
-        $"The app is set to {selectedHz / 1000.0:F0} kHz but Windows reports this device at {deviceMixHz / 1000.0:F0} kHz.\n\n" +
+        $"The app is set to {FormatKhz(selectedHz)} but Windows reports this device at {FormatKhz(deviceMixHz)}.\n\n" +
         "Open Settings → System → Sound → your input device → Properties → Advanced " +
         "(or your interface control panel, e.g. Focusrite Control) and set the same sample rate.\n\n" +
         "Measurements may be wrong or noisy until they match.";
@@ -64,9 +68,9 @@ public static class SampleRateMismatchText
         var actual = startResult.Value.ActualSampleRateHz;
         if (!startResult.Value.HasMismatch)
         {
-            return $"Capturing @ {actual / 1000.0:F0} kHz";
+            return $"Capturing @ {FormatKhz(actual)}";
         }
 
-        return $"Capturing @ {actual / 1000.0:F0} kHz (requested {startResult.Value.RequestedSampleRateHz / 1000.0:F0} kHz)";
+        return $"Capturing @ {FormatKhz(actual)} (requested {FormatKhz(startResult.Value.RequestedSampleRateHz)})";
     }
 }
